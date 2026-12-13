@@ -20,6 +20,8 @@ export const SCENE_CSS = /* css */ `
 .dr-scene-labels {
     position: absolute;
     inset: 0;
+    /* its own layer under the view cube and buttons: CSS2DRenderer gives each label a z-index up to the label count */
+    z-index: 1;
     pointer-events: none;
 }
 .dr-scene-label {
