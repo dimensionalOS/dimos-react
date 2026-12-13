@@ -11,6 +11,29 @@ import { useLatest } from "../hooks.ts"
 /** Whether this page is in a frame (Desktop's), so it can ask Desktop for things. */
 export const framedByDesktop = (): boolean => typeof window !== "undefined" && window.parent !== window
 
+/** Whether Desktop's shell frames this app's page: Desktop marks its <html> data-dimos-framed once the frame has loaded. */
+export const inDesktopShell = (): boolean =>
+    typeof document !== "undefined" && document.documentElement.hasAttribute("data-dimos-framed")
+
+/** inDesktopShell(), kept current (an app hides its own title bar inside Desktop, whose window bar shows it). */
+export function useInDesktopShell(): boolean {
+    const [framed, setFramed] = useState(inDesktopShell)
+    useEffect(() => {
+        if (typeof document === "undefined") {
+            return
+        }
+        const observer = new MutationObserver(() => setFramed(inDesktopShell()))
+        observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-dimos-framed"] })
+        return () => observer.disconnect()
+    }, [])
+    return framed
+}
+
+/** Whether the user's focus is on this page or on Desktop's shell around it (Desktop marks it data-dimos-shell-focused). */
+export const desktopHasFocus = (): boolean =>
+    typeof document !== "undefined" &&
+    (document.hasFocus() || document.documentElement.hasAttribute("data-dimos-shell-focused"))
+
 /** Posts a dimos:* message to the Desktop framing this page. */
 export const toDesktop = (message: { type: string; [key: string]: unknown }): void =>
     window.parent.postMessage(message, location.origin)
