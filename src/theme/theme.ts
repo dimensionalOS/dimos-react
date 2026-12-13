@@ -19,7 +19,7 @@ export const CORNERS_KEY = "portal.corners"
 export const DESKTOP_THEME_URL = "/theme.css"
 /** Desktop's theme list: `{ default, themes: [{ id, name, dark, builtin }] }`. */
 export const DESKTOP_THEMES_URL = "/gateways/desktop/themes"
-/** The shell's message to its frames: `{ type: "dimos-theme", id?, preview?, version? }`. */
+/** The shell's old message to its frames (`{ type: "dimos-theme", id?, preview?, version? }`): no longer listened for. */
 export const THEME_MESSAGE = "dimos-theme"
 const PREVIEW_STYLE = "dimos-theme-preview"
 const BASE_THEME = "portal"
@@ -344,20 +344,35 @@ function follow(): void {
             notify()
         }
     })
-    addEventListener("message", (event: MessageEvent) => {
-        const data = event.data
-        const fromShell = event.source === globalThis.parent || event.source === globalThis.self
-        if (data?.type === THEME_MESSAGE && fromShell && event.origin === globalThis.location?.origin) {
-            heard(data)
-        }
-    })
+    // a saved custom theme (new CSS) and the tweaker's live values are Desktop's bus events `themes` and `theme-preview`,
+    // followed here without the zenoh-gateway on GET /gateways/desktop/ui/events (an app lists them under
+    // `uses: "@desktop-gateway": events:`); GET /gateways/desktop/tweaker says what's previewed now
+    const origin = globalThis.location?.origin ?? ""
     try {
-        if (globalThis.parent && globalThis.parent !== globalThis.self) {
-            // framed: the shell answers with what's in effect (the tweaker's preview, the themes' version)
-            globalThis.parent.postMessage({ type: "dimos-theme-hello" }, globalThis.location.origin)
+        if (onDesktop() && typeof EventSource !== "undefined" && origin) {
+            new EventSource(`${origin}/gateways/desktop/ui/events`).addEventListener(
+                "message",
+                (message: MessageEvent) => {
+                    try {
+                        const event = JSON.parse(String(message.data))
+                        if (event?.type === "themes") {
+                            heard({ version: Date.now() })
+                        } else if (event?.type === "theme-preview") {
+                            heard({ preview: event.css ?? null })
+                        }
+                    } catch {
+                        // not one of Desktop's
+                    }
+                },
+            )
+            fetch(`${origin}/gateways/desktop/tweaker`).then((r) => r.ok ? r.json() : null).then((tweaker) => {
+                if (tweaker && "preview" in tweaker) {
+                    heard({ preview: tweaker.preview ?? null })
+                }
+            }, () => {})
         }
     } catch {
-        // no parent to ask
+        // no Desktop to follow: this browser's own pick only
     }
     learnDefault()
 }
@@ -503,59 +518,11 @@ export function themeColors(): Partial<ThemeColors> {
     }
 }
 
-/**
- * Tells Desktop (the page around an app's frame) that the app has painted in its theme, so the shell fades the frame
- * in now: `{type: "dimos-ready"}`, once, two frames later.
- */
-let readySent = false
-export function signalReady(): void {
-    if (readySent || typeof window === "undefined" || window.parent === window) {
-        return
-    }
-    readySent = true
-    requestAnimationFrame(() =>
-        requestAnimationFrame(() => {
-            try {
-                window.parent.postMessage({ type: "dimos-ready" }, location.origin)
-            } catch {
-                // not Desktop's origin
-            }
-        })
-    )
-}
+/** Kept for older callers: Desktop sees a page paint by itself, so there's nothing to tell it. */
+export function signalReady(): void {}
 
-const INSET_SIDES = ["top", "bottom", "left", "right"]
-let insetsInstalled = false
 /**
- * Keeps `--dim-inset-top/bottom/left/right` on :root current: how much of the page Desktop's shell covers (its dock),
- * from the shell's `{type: "dimos-inset"}` messages; 0 outside Desktop.
+ * Kept for older callers: `--dim-inset-top/bottom/left/right` (how much of the page Desktop's shell covers) are set
+ * inline on the page's <html> by Desktop itself, and theme.css makes them 0 outside Desktop.
  */
-export function installInsets(): void {
-    if (insetsInstalled || typeof document === "undefined") {
-        return
-    }
-    insetsInstalled = true
-    const root = document.documentElement
-    for (const side of INSET_SIDES) {
-        if (!root.style.getPropertyValue(`--dim-inset-${side}`)) {
-            root.style.setProperty(`--dim-inset-${side}`, "0px")
-        }
-    }
-    addEventListener("message", (event) => {
-        const data = event.data
-        if (event.origin !== location.origin || data?.type !== "dimos-inset" || event.source !== window.parent) {
-            return
-        }
-        for (const side of INSET_SIDES) {
-            const value = Number(data[side])
-            root.style.setProperty(`--dim-inset-${side}`, `${Number.isFinite(value) && value > 0 ? value : 0}px`)
-        }
-    })
-    try {
-        if (window.parent !== window) {
-            window.parent.postMessage({ type: "dimos-inset-request" }, location.origin)
-        }
-    } catch {
-        // no parent to ask
-    }
-}
+export function installInsets(): void {}

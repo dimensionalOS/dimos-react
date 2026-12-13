@@ -76,7 +76,7 @@ test("on Desktop with no pick: the device's default for new web users (GET /gate
     const changed = calls<void>(1)
     theme.watchDesktopTheme(() => changed.push())
     await changed.all
-    assertEquals(asked, ["/gateways/desktop/themes"])
+    assert(asked.includes("/gateways/desktop/themes"), `${asked}`)
     assertEquals(theme.desktopSkin(), "green")
     // the browser's own pick outranks the default
     dom.localStorage.setItem("dimos.theme", "retro")
@@ -94,21 +94,40 @@ test("off Desktop: Portal unless this browser picked, and no server is asked", a
     assertEquals(theme.desktopSkin(), "research")
 })
 
-test("onTheme: called on load and on every change (storage event, the shell's message with a preview)", async () => {
-    const theme = await page("http://localhost/demo/")
+test("onTheme: called on load and on every change (storage event, Desktop's theme-preview event)", async () => {
+    const theme = await page("http://localhost/apps/demo/")
+    // Desktop's bus as GET ui/events, and what it says on it
+    const sources: { url: string; listeners: ((message: { data: string }) => void)[] }[] = []
+    testGlobals.EventSource = class {
+        listeners: ((message: { data: string }) => void)[] = []
+        constructor(readonly url: string) {
+            sources.push(this)
+        }
+        addEventListener(_type: string, listener: (message: { data: string }) => void) {
+            this.listeners.push(listener)
+        }
+        close() {}
+    }
+    testGlobals.fetch = (url: string) =>
+        Promise.resolve(
+            new Response(
+                JSON.stringify(
+                    String(url).endsWith("/tweaker") ? { preview: null } : { default: "portal", themes: [] },
+                ),
+                { status: String(url).endsWith("/vars") ? 404 : 200 },
+            ),
+        )
     const seen = calls<import("../src/theme/theme.ts").ThemeInfo>(3)
     const off = theme.onTheme(seen.push)
     await vi.waitUntil(() => seen.got.length === 1)
+    assertEquals(sources.map((source) => source.url), ["http://localhost/gateways/desktop/ui/events"])
     dom.localStorage.setItem("dimos.theme", "vibeslop-light")
     dom.dispatchEvent(new dom.StorageEvent("storage", { key: "dimos.theme" }))
     await vi.waitUntil(() => seen.got.length === 2)
+    dom.localStorage.setItem("dimos.theme", "retro")
     const preview = "html:root {\n    --dimos-desktop--primary--bg--page: #123456;\n}\n"
-    dom.dispatchEvent(
-        new dom.MessageEvent("message", {
-            data: { type: "dimos-theme", id: "retro", preview },
-            origin: "http://localhost",
-            source: dom as unknown as null,
-        }),
+    sources[0].listeners.forEach((listener) =>
+        listener({ data: JSON.stringify({ type: "theme-preview", css: preview }) })
     )
     await seen.all
     off()

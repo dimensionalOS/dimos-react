@@ -13,9 +13,9 @@
 //     })
 //     container.replaceChildren(card)
 //
-// Inside Desktop's shell an app opens in the same window (a `{dimosShell: 1, type: "open_app"}` postMessage, Desktop's
-// docs/apps.md); a page opened on its own under Desktop opens it in a new tab (`/?app=<id>`). Outside Desktop nothing
-// can be opened: `openApp` resolves to false and `emptyState` leaves app links out.
+// Desktop opens an app in the window the user used last (POST /gateways/desktop/ui/apps/{pkg}/open, which an app using
+// openApp declares under `uses: "@desktop-gateway"`); with no Desktop window open, in a new tab (`/?app=<id>`). Outside
+// Desktop nothing can be opened: `openApp` resolves to false and `emptyState` leaves app links out.
 
 /** Desktop's built-in views: always "installed". */
 export const BUILTIN_APPS = Object.freeze({
@@ -37,13 +37,9 @@ export function underDesktop() {
     }
 }
 
-/** True when this page is in an iframe of Desktop's shell (same origin, so it can hear the shell's messages). */
+/** Deprecated: a page no longer looks at the window around it (it asks Desktop through endpoints); the same as underDesktop(). */
 export function inDesktopShell() {
-    try {
-        return underDesktop() && parent !== globalThis && parent.location.origin === location.origin
-    } catch {
-        return false
-    }
+    return underDesktop()
 }
 
 let appsCache = null
@@ -125,9 +121,22 @@ export async function openApp(id, params = {}) {
         }
         path = link.size ? `?${link}` : null
     }
-    if (inDesktopShell()) {
-        parent.postMessage({ dimosShell: 1, type: "open_app", app, path }, location.origin)
-        return true
+    // Desktop opens it in the window the user used last (this one, when they clicked here): POST ui/apps/{pkg}/open,
+    // which the app declares under `uses: "@desktop-gateway"`; with no Desktop window open, a new tab instead
+    try {
+        const response = await fetch(
+            new URL(`/gateways/desktop/ui/apps/${encodeURIComponent(app)}/open`, location.href),
+            {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify(path == null ? {} : { path }),
+            },
+        )
+        if (response.ok) {
+            return true
+        }
+    } catch {
+        // no Desktop answering: a tab of its own
     }
     const url = new URL("/", location.href)
     url.searchParams.set("app", app)
@@ -144,17 +153,26 @@ function button(label, onClick, primary) {
     return element
 }
 
+/** Sets `element`'s data-ui to `ui`, when given. */
+function tag(element, ui) {
+    if (ui) {
+        element.dataset.ui = ui
+    }
+    return element
+}
+
 /**
  * A first-run / empty / error message: what's wrong, and buttons for the next step. Styled by theme.css (`.dim-empty`,
  * Portal and Research). Wrap it in `.dim-empty-layer` to center it over a canvas, above the dock.
  *
  * An action is `{ label, onClick }` (something in this app), `{ label, href }` (a link), or `{ label, app, params,
- * appTitle }` (another app, `openApp(app, params)`). An app that isn't installed becomes "Install <appTitle> from the
- * App Store" (opens the App Store); outside Desktop app actions are left out. The first action is the primary one
- * unless one says `primary: false`.
+ * appTitle }` (another app, `openApp(app, params)`); `ui` names the button in a press log (its `data-ui`), and the
+ * "Install <app>" button that replaces a missing app's gets `<ui>_install`. An app that isn't installed becomes
+ * "Install <appTitle> from the App Store" (opens the App Store); outside Desktop app actions are left out. The first
+ * action is the primary one unless one says `primary: false`.
  * @param {{ title: string, body?: string | Node, label?: string, tone?: "info" | "warn" | "ok", busy?: boolean,
  *           actions?: Array<{ label: string, onClick?: () => void, href?: string, app?: string, params?: object,
- *                             appTitle?: string, primary?: boolean }>, testId?: string }} options
+ *                             appTitle?: string, primary?: boolean, ui?: string }>, testId?: string }} options
  * @returns {HTMLElement}
  */
 export function emptyState({ title, body, label, tone = "info", busy = false, actions = [], testId } = {}) {
@@ -191,6 +209,7 @@ export function emptyState({ title, body, label, tone = "info", busy = false, ac
             link.target = action.target ?? "_blank"
             link.rel = "noreferrer"
             link.textContent = action.label
+            tag(link, action.ui)
             row.append(link)
         } else if (action.app) {
             if (!underDesktop()) {
@@ -198,17 +217,19 @@ export function emptyState({ title, body, label, tone = "info", busy = false, ac
             }
             const element = button(action.label, () => openApp(action.app, action.params), primary)
             element.dataset.app = action.app
+            tag(element, action.ui)
             row.append(element)
             appInstalled(action.app).then((installed) => {
                 if (!installed) {
                     const name = action.appTitle ?? action.app
                     const install = button(`Install ${name} from the App Store`, () => openApp("appstore"), primary)
                     install.dataset.app = "appstore"
+                    tag(install, action.ui && `${action.ui}_install`)
                     element.replaceWith(install)
                 }
             })
         } else if (action.onClick) {
-            row.append(button(action.label, action.onClick, primary))
+            row.append(tag(button(action.label, action.onClick, primary), action.ui))
         }
     })
     if (actions.length) {
