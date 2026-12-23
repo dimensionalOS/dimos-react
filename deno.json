@@ -56,7 +56,8 @@
             "src/theme/resolve.ts",
             "src/icons_data.ts",
             "**/*.md",
-            "test/fixtures/*.json"
+            "test/fixtures/*.json",
+            "test/fixtures/*.css"
         ]
     },
     "lint": {
