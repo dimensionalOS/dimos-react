@@ -2,7 +2,7 @@
 // one-channel texture and the shader looks each pixel up in a color ramp (near = hot, far = cold); zero / NaN (no
 // return) is transparent. The 2D view of the same coloring is ImageView's. Ported from dim-controller
 // core/render/depth.ts.
-import * as THREE from "three"
+import { DataTexture, DoubleSide, FloatType, GLSL3, LinearFilter, RedFormat, ShaderMaterial, Vector2 } from "three"
 import { sampleGradient } from "../colormaps.ts"
 import { depthScale } from "../components/media.tsx"
 
@@ -73,12 +73,12 @@ const asFloat = (image: DepthImage): Float32Array =>
         ? image.data
         : Float32Array.from(image.data.subarray(0, image.width * image.height))
 
-const rampTextures: Map<string, THREE.DataTexture> = new Map()
-function rampTexture(name: string): THREE.DataTexture {
+const rampTextures: Map<string, DataTexture> = new Map()
+function rampTexture(name: string): DataTexture {
     let texture = rampTextures.get(name)
     if (!texture) {
-        texture = new THREE.DataTexture(rampPixels(name), 256, 1)
-        texture.magFilter = THREE.LinearFilter
+        texture = new DataTexture(rampPixels(name), 256, 1)
+        texture.magFilter = LinearFilter
         texture.needsUpdate = true
         rampTextures.set(name, texture)
     }
@@ -87,20 +87,20 @@ function rampTexture(name: string): THREE.DataTexture {
 
 /** A depth texture colored the same way, as a three.js material (`.material`); `update(image, look)` per image. */
 export class DepthMaterial {
-    material: THREE.ShaderMaterial
-    #texture: THREE.DataTexture | null = null
+    material: ShaderMaterial
+    #texture: DataTexture | null = null
     #range = new DepthRange()
 
     constructor() {
-        this.material = new THREE.ShaderMaterial({
-            glslVersion: THREE.GLSL3,
+        this.material = new ShaderMaterial({
+            glslVersion: GLSL3,
             transparent: true,
-            side: THREE.DoubleSide,
+            side: DoubleSide,
             toneMapped: false,
             uniforms: {
                 depth: { value: null },
                 ramp: { value: rampTexture("turbo") },
-                range: { value: new THREE.Vector2(0, 1) },
+                range: { value: new Vector2(0, 1) },
                 scale: { value: 0.001 },
                 opacity: { value: 1 },
             },
@@ -127,7 +127,7 @@ export class DepthMaterial {
         const data = asFloat(image)
         if (!this.#texture || this.#texture.image.width !== width || this.#texture.image.height !== height) {
             this.#texture?.dispose()
-            this.#texture = new THREE.DataTexture(data, width, height, THREE.RedFormat, THREE.FloatType)
+            this.#texture = new DataTexture(data, width, height, RedFormat, FloatType)
             this.material.uniforms.depth.value = this.#texture
         } else {
             this.#texture.image.data = data

@@ -2,7 +2,7 @@
 /** @jsxRuntime automatic */
 /** @jsxImportSource react */
 // nav_msgs.Path (planned paths): a thick line through the poses, placed by its header's frame. Or `poses` as props.
-import * as THREE from "three"
+import { Color, Group } from "three"
 import { useStore } from "../store.ts"
 import { FatLines } from "../lines.ts"
 import { cssColor } from "../robot_model.ts"
@@ -38,7 +38,7 @@ export function pathPoints(poses: Iterable<any> | null | undefined): PathPoint[]
 }
 
 export class PathLayer {
-    root = new THREE.Group()
+    root = new Group()
     #lines: FatLines
     #stop: () => void = () => {}
     #unsubscribe: () => void
@@ -133,12 +133,12 @@ export function PathSettingsEditor({ settings }: LayerSettingsProps<PathSettings
 }
 
 /** A stable, distinct color per name, as a hex string (paths, arrays, boxes of one class). */
-export function colorFor(name: unknown): THREE.Color {
+export function colorFor(name: unknown): Color {
     let hash = 0
     for (const char of String(name)) {
         hash = (hash * 31 + char.charCodeAt(0)) | 0
     }
-    return new THREE.Color().setHSL(((hash >>> 0) % 360) / 360, 0.75, 0.6)
+    return new Color().setHSL(((hash >>> 0) % 360) / 360, 0.75, 0.6)
 }
 
 registerLayer<PathSettings>({

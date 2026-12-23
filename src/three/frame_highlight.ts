@@ -1,6 +1,6 @@
 // One TF frame picked out in the 3D view (e.g. a TF panel's hovered row): big axes drawn over everything, with a halo
 // behind them and the frame's name, following the frame as it moves. Works whether or not a TF layer is on.
-import * as THREE from "three"
+import { Group, Vector3 } from "three"
 import { themeColors } from "../theme/theme.ts"
 import { FatLines } from "./lines.ts"
 import { LabelPool } from "./labels.ts"
@@ -14,7 +14,7 @@ const AXES_PX = 7
 const HALO_PX = 22
 
 export class FrameHighlighter {
-    root = new THREE.Group()
+    root = new Group()
     frame: string | null = null
     placed = false
     #axes: FatLines
@@ -59,9 +59,9 @@ export class FrameHighlighter {
         if (frame && matrix) {
             const theme = themeColors()
             const colors = [cssColor(theme.axisX, "red"), cssColor(theme.axisY, "green"), cssColor(theme.axisZ, "blue")]
-            const origin = new THREE.Vector3().setFromMatrixPosition(matrix)
-            const tip = new THREE.Vector3()
-            const units = [new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1)]
+            const origin = new Vector3().setFromMatrixPosition(matrix)
+            const tip = new Vector3()
+            const units = [new Vector3(1, 0, 0), new Vector3(0, 1, 0), new Vector3(0, 0, 1)]
             units.forEach((axis, index) => {
                 tip.copy(axis).multiplyScalar(AXES_METERS).applyMatrix4(matrix)
                 this.#axes.push(origin.x, origin.y, origin.z, tip.x, tip.y, tip.z, colors[index])

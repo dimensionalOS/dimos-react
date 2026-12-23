@@ -11,7 +11,7 @@
 // and that XML contains braces, so a brace-counting reader walks straight off the end of the tree.
 //
 // Composition: internal arcs, sublayers (the caller fetches them), variants and PointInstancers; over/class/inactive prims are not drawn.
-import * as THREE from "three"
+import { Matrix4, Quaternion, Vector3 } from "three"
 import { inlineMeshGeometry } from "./usd_mesh.ts"
 import type {
     DescriptionCamera,
@@ -834,19 +834,19 @@ function expandInstancer(instancer: Prim, byPath: Map<string, Prim>): void {
     const ids = numbersIn(instancer, "ids")
     const hidden = new Set(Array.from(numbersIn(instancer, "invisibleIds")))
     const here = pathOf(instancer)
-    const matrix = new THREE.Matrix4()
+    const matrix = new Matrix4()
     for (let index = 0; index < indices.length; index++) {
         const proto = protos[indices[index]]
         if (!proto || hidden.has(ids.length ? ids[index] : index)) continue
         const name = `instance_${index}`
         matrix.compose(
-            new THREE.Vector3(positions[index * 3] ?? 0, positions[index * 3 + 1] ?? 0, positions[index * 3 + 2] ?? 0),
+            new Vector3(positions[index * 3] ?? 0, positions[index * 3 + 1] ?? 0, positions[index * 3 + 2] ?? 0),
             orientations.length >= index * 4 + 4
-                ? new THREE.Quaternion(...orientations.slice(index * 4, index * 4 + 4))
-                : new THREE.Quaternion(),
+                ? new Quaternion(...orientations.slice(index * 4, index * 4 + 4))
+                : new Quaternion(),
             scales.length >= index * 3 + 3
-                ? new THREE.Vector3(scales[index * 3], scales[index * 3 + 1], scales[index * 3 + 2])
-                : new THREE.Vector3(1, 1, 1),
+                ? new Vector3(scales[index * 3], scales[index * 3 + 1], scales[index * 3 + 2])
+                : new Vector3(1, 1, 1),
         )
         const placed: Prim = {
             type: "Xform",
@@ -864,7 +864,7 @@ function expandInstancer(instancer: Prim, byPath: Map<string, Prim>): void {
 }
 
 /** A three matrix as USD writes a matrix4d: row by row, the translation last (three's column-major elements, in order). */
-function matrixText(matrix: THREE.Matrix4): string {
+function matrixText(matrix: Matrix4): string {
     const e = matrix.elements
     return `( ${[0, 1, 2, 3].map((row) => `(${e.slice(row * 4, row * 4 + 4).join(", ")})`).join(", ")} )`
 }
@@ -901,13 +901,13 @@ export function xformOf(prim: Prim): Placement {
 }
 
 /** A prim's xformOps as one matrix (first listed outermost, `!invert!` inverted), and whether it has `!resetXformStack!`. */
-export function localMatrix(prim: Prim): { matrix: THREE.Matrix4; resets: boolean } {
+export function localMatrix(prim: Prim): { matrix: Matrix4; resets: boolean } {
     const order = [...(prim.attrs["xformOpOrder"] ?? "").matchAll(/"([^"]+)"/g)].map((match) => match[1])
     // a layer that states ops without an order (older dimos layers) is read in the usual one
     const ops = order.length > 0
         ? order
         : ["xformOp:transform", "xformOp:translate", "xformOp:orient", "xformOp:scale"].filter((op) => op in prim.attrs)
-    const matrix = new THREE.Matrix4()
+    const matrix = new Matrix4()
     let resets = false
     for (const op of ops) {
         if (op === "!resetXformStack!") {
@@ -924,14 +924,14 @@ export function localMatrix(prim: Prim): { matrix: THREE.Matrix4; resets: boolea
     return { matrix, resets }
 }
 
-function opMatrix(name: string, value: number[]): THREE.Matrix4 {
+function opMatrix(name: string, value: number[]): Matrix4 {
     const kind = name.split(":")[1] ?? ""
     const degrees = Math.PI / 180
-    const out = new THREE.Matrix4()
+    const out = new Matrix4()
     if (kind === "translate" && value.length >= 3) return out.makeTranslation(value[0], value[1], value[2])
     // USD writes a quatf as (w, x, y, z); three wants (x, y, z, w).
     if (kind === "orient" && value.length >= 4) {
-        return out.makeRotationFromQuaternion(new THREE.Quaternion(value[1], value[2], value[3], value[0]).normalize())
+        return out.makeRotationFromQuaternion(new Quaternion(value[1], value[2], value[3], value[0]).normalize())
     }
     if (kind === "scale") {
         return value.length >= 3
@@ -946,7 +946,7 @@ function opMatrix(name: string, value: number[]): THREE.Matrix4 {
         // rotateXYZ turns about X first, then Y, then Z: as a product the last axis is outermost
         for (const axis of rotation[1]) {
             const index = "XYZ".indexOf(axis)
-            const turn = new THREE.Matrix4()
+            const turn = new Matrix4()
             if (index === 0) turn.makeRotationX(value[0] * degrees)
             else if (index === 1) turn.makeRotationY(value[1] * degrees)
             else turn.makeRotationZ(value[2] * degrees)
@@ -960,10 +960,10 @@ function opMatrix(name: string, value: number[]): THREE.Matrix4 {
 }
 
 /** A matrix as a translation, rotation and scale (a shear, which a placement cannot hold, is dropped). */
-function decompose(matrix: THREE.Matrix4): Placement {
-    const position = new THREE.Vector3()
-    const rotation = new THREE.Quaternion()
-    const scale = new THREE.Vector3()
+function decompose(matrix: Matrix4): Placement {
+    const position = new Vector3()
+    const rotation = new Quaternion()
+    const scale = new Vector3()
     matrix.decompose(position, rotation, scale)
     return {
         xyz: [position.x, position.y, position.z],
@@ -973,13 +973,13 @@ function decompose(matrix: THREE.Matrix4): Placement {
 }
 
 /** A prim's transform in the stage: every transform above it, down to (and with) its own, as USD composes them. */
-export function worldMatrix(prim: Prim): THREE.Matrix4 {
+export function worldMatrix(prim: Prim): Matrix4 {
     const chain: Prim[] = []
     for (let at: Prim | undefined = prim; at; at = at.parent) chain.unshift(at)
     return chain.reduce((placed, at) => {
         const { matrix, resets } = localMatrix(at)
         return resets ? matrix : placed.multiply(matrix)
-    }, new THREE.Matrix4())
+    }, new Matrix4())
 }
 
 /** What a bound material says a surface looks like: UsdPreviewSurface's inputs, resolved through connections. */
@@ -1353,12 +1353,12 @@ function placementUnder(prim: Prim, owner: Prim): Placement {
 }
 
 /** A link's frame in the stage: its world transform without its scale, which is where tf puts it. */
-function frameMatrix(owner: Prim): THREE.Matrix4 {
+function frameMatrix(owner: Prim): Matrix4 {
     const { xyz, quat } = decompose(worldMatrix(owner))
-    return new THREE.Matrix4().compose(
-        new THREE.Vector3(...xyz),
-        new THREE.Quaternion(...quat),
-        new THREE.Vector3(1, 1, 1),
+    return new Matrix4().compose(
+        new Vector3(...xyz),
+        new Quaternion(...quat),
+        new Vector3(1, 1, 1),
     )
 }
 
@@ -1809,7 +1809,7 @@ export const LIGHT_DEFAULTS: Record<string, number> = {
     "inputs:shaping:cone:softness": 0,
 }
 
-function lightOf(prim: Prim, type: DescriptionLight["type"], world: THREE.Matrix4): DescriptionLight | null {
+function lightOf(prim: Prim, type: DescriptionLight["type"], world: Matrix4): DescriptionLight | null {
     // the inputs: spelling, else the pre-21.05 one without it
     const raw = (name: string) => prim.attrs[name] ?? prim.attrs[name.replace(/^inputs:/, "")]
     const value = (name: string): number => {

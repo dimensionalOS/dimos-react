@@ -2,7 +2,23 @@
 // through the camera's lens model (CameraInfo K and D: plumb_bob, rational_polynomial or equidistant) to a pixel, and
 // takes that pixel's color if nothing nearer covers it. "Nearer" comes from a depth pre-pass: the same points drawn from
 // the camera into a small float target, each splatted over the pixels its voxel covers, nearest distance kept.
-import * as THREE from "three"
+import {
+    BufferGeometry,
+    Camera,
+    Color,
+    Float32BufferAttribute,
+    HalfFloatType,
+    Matrix4,
+    NearestFilter,
+    Points,
+    RGBAFormat,
+    Scene,
+    ShaderMaterial,
+    Vector2,
+    Vector4,
+    WebGLRenderTarget,
+} from "three"
+import type { Texture, WebGLRenderer } from "three"
 
 /** A camera's projection, from its CameraInfo. */
 export interface CameraModel {
@@ -39,13 +55,13 @@ export function cameraModel(
 export function cameraUniforms() {
     return {
         uCamColor: { value: 0 },
-        uCamFromWorld: { value: new THREE.Matrix4() },
-        uCamK: { value: new THREE.Vector4(1, 1, 0, 0) },
+        uCamFromWorld: { value: new Matrix4() },
+        uCamK: { value: new Vector4(1, 1, 0, 0) },
         uCamD: { value: new Array(8).fill(0) },
         uCamEquidistant: { value: 0 },
-        uCamSize: { value: new THREE.Vector2(1, 1) },
-        uCamImage: { value: null as THREE.Texture | null },
-        uCamDepth: { value: null as THREE.Texture | null },
+        uCamSize: { value: new Vector2(1, 1) },
+        uCamImage: { value: null as Texture | null },
+        uCamDepth: { value: null as Texture | null },
         uCamTolerance: { value: 0.08 },
         uCamMaxRadius: { value: 0 },
         uCamNear: { value: 0.3 },
@@ -111,7 +127,7 @@ const MAIN_LINE = "void main() {"
  * Adds camera coloring to a dimos-react point material (makePointMaterial): its uniforms, and the projection after the
  * line that sets the gradient color. Off (uCamColor 0) it costs one branch per point.
  */
-export function addCameraColor(material: THREE.ShaderMaterial): CameraUniforms {
+export function addCameraColor(material: ShaderMaterial): CameraUniforms {
     const shader = material.vertexShader
     if (!shader.includes(COLOR_LINE) || !shader.includes(MAIN_LINE)) {
         throw new Error("camera color: the point shader changed; addCameraColor's anchors need updating")
@@ -160,34 +176,34 @@ void main() {
 }
 `
 
-const NOTHING_NEAR = new THREE.Color(65000, 0, 0)
+const NOTHING_NEAR = new Color(65000, 0, 0)
 
 /**
  * The depth pre-pass: the layer's points drawn from the camera into a float target a quarter of the camera's size,
  * each pixel keeping the nearest voxel's distance. Its texture is the point material's uCamDepth.
  */
 export class CameraDepthPass {
-    readonly target = new THREE.WebGLRenderTarget(1, 1, {
-        type: THREE.HalfFloatType,
-        format: THREE.RGBAFormat,
-        minFilter: THREE.NearestFilter,
-        magFilter: THREE.NearestFilter,
+    readonly target = new WebGLRenderTarget(1, 1, {
+        type: HalfFloatType,
+        format: RGBAFormat,
+        minFilter: NearestFilter,
+        magFilter: NearestFilter,
         depthBuffer: true,
     })
-    readonly material: THREE.ShaderMaterial
-    readonly #points: THREE.Points
-    readonly #scene = new THREE.Scene()
-    readonly #camera = new THREE.Camera()
-    readonly #clear = new THREE.Color()
+    readonly material: ShaderMaterial
+    readonly #points: Points
+    readonly #scene = new Scene()
+    readonly #camera = new Camera()
+    readonly #clear = new Color()
 
     /** @param scale the target's size against the camera's (a quarter by default) */
     constructor(uniforms: CameraUniforms, readonly scale = 0.25) {
-        this.material = new THREE.ShaderMaterial({
+        this.material = new ShaderMaterial({
             vertexShader: depthVertex,
             fragmentShader: depthFragment,
             uniforms: { ...uniforms, uSize: { value: 0.05 }, uSnap: { value: 0 }, uScale: { value: scale } },
         })
-        this.#points = new THREE.Points(new THREE.BufferGeometry(), this.material)
+        this.#points = new Points(new BufferGeometry(), this.material)
         this.#points.frustumCulled = false
         this.#points.matrixAutoUpdate = false
         this.#scene.add(this.#points)
@@ -195,12 +211,12 @@ export class CameraDepthPass {
 
     /** Draws `source`'s points (its geometry and placement) into the target and returns the target's texture. */
     render(
-        renderer: THREE.WebGLRenderer,
-        source: THREE.Points,
+        renderer: WebGLRenderer,
+        source: Points,
         voxelSize: number,
         snap: boolean,
         model: CameraModel,
-    ): THREE.Texture {
+    ): Texture {
         const width = Math.max(1, Math.round(model.width * this.scale))
         const height = Math.max(1, Math.round(model.height * this.scale))
         if (this.target.width !== width || this.target.height !== height) {
@@ -326,7 +342,7 @@ const MAX_RAY_SLOPE = 4
  * at `distance` meters, so straight edges in the room stay straight. Grid cells with a corner past the lens' usable
  * rim are left out.
  */
-export function curvedPicture(model: CameraModel, distance: number): THREE.BufferGeometry {
+export function curvedPicture(model: CameraModel, distance: number): BufferGeometry {
     const columns = CURVED_COLUMNS
     const rows = Math.max(2, Math.round((columns * model.height) / model.width))
     const positions: number[] = []
@@ -355,9 +371,9 @@ export function curvedPicture(model: CameraModel, distance: number): THREE.Buffe
             }
         }
     }
-    const geometry = new THREE.BufferGeometry()
-    geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3))
-    geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2))
+    const geometry = new BufferGeometry()
+    geometry.setAttribute("position", new Float32BufferAttribute(positions, 3))
+    geometry.setAttribute("uv", new Float32BufferAttribute(uvs, 2))
     geometry.setIndex(index)
     return geometry
 }

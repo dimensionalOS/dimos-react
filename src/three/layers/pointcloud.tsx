@@ -5,7 +5,8 @@
 // xyz (+ u8 intensity) at this viewer's bandwidth preset; a replay or props may give decoded clouds instead. The points
 // go straight into preallocated GPU buffers (a ring when accumulating) and are colored in the shader, so a new scan
 // costs one buffer upload and nothing is allocated per frame.
-import * as THREE from "three"
+import { BufferAttribute, BufferGeometry, DynamicDrawUsage, Group, Matrix4, Points } from "three"
+import type { ShaderMaterial } from "three"
 import { useStore } from "../store.ts"
 import { headerFrameId } from "../../lcm.ts"
 import { decodeMessage } from "../../data.ts"
@@ -160,10 +161,10 @@ function cloudOf(value: any): CloudPoints | null {
 }
 
 export class CloudLayer {
-    root = new THREE.Group()
-    #points: THREE.Points<THREE.BufferGeometry, THREE.ShaderMaterial>
-    #geometry = new THREE.BufferGeometry()
-    #material: THREE.ShaderMaterial
+    root = new Group()
+    #points: Points<BufferGeometry, ShaderMaterial>
+    #geometry = new BufferGeometry()
+    #material: ShaderMaterial
     #capacity = 0
     #write = 0
     #filled = 0
@@ -197,7 +198,7 @@ export class CloudLayer {
         this.#mode = settings.get().mode
         this.#epoch = context.viewer.dataClock()
         this.#material = makePointMaterial(context.viewer.pixelsPerMeter)
-        this.#points = new THREE.Points(this.#geometry, this.#material)
+        this.#points = new Points(this.#geometry, this.#material)
         this.#points.frustumCulled = false
         this.#points.matrixAutoUpdate = false
         this.root.add(this.#points)
@@ -333,11 +334,11 @@ export class CloudLayer {
 
     #resize(capacity: number) {
         this.#capacity = capacity
-        const position = new THREE.BufferAttribute(new Float32Array(capacity * 3), 3).setUsage(THREE.DynamicDrawUsage)
-        const time = new THREE.BufferAttribute(new Float32Array(capacity), 1).setUsage(THREE.DynamicDrawUsage)
-        const intensity = new THREE.BufferAttribute(new Uint8Array(capacity), 1).setUsage(THREE.DynamicDrawUsage)
+        const position = new BufferAttribute(new Float32Array(capacity * 3), 3).setUsage(DynamicDrawUsage)
+        const time = new BufferAttribute(new Float32Array(capacity), 1).setUsage(DynamicDrawUsage)
+        const intensity = new BufferAttribute(new Uint8Array(capacity), 1).setUsage(DynamicDrawUsage)
         this.#geometry.dispose()
-        this.#geometry = new THREE.BufferGeometry()
+        this.#geometry = new BufferGeometry()
         this.#geometry.setAttribute("position", position)
         this.#geometry.setAttribute("aTime", time)
         this.#geometry.setAttribute("aIntensity", intensity)
@@ -365,7 +366,7 @@ export class CloudLayer {
         this.#lastCount = count
         this.#scans++
         const accumulate = settings.mode === "accumulate"
-        let transform: THREE.Matrix4 | null = null
+        let transform: Matrix4 | null = null
         this.#stamp = timestamp
         if (accumulate) {
             // placed once, with the tf from when it was seen: points already kept don't move when the robot does
@@ -383,9 +384,9 @@ export class CloudLayer {
             this.#resize(accumulate ? wanted : Math.max(1024, 2 ** Math.ceil(Math.log2(Math.max(1, wanted)))))
         }
         // #resize made all three plain BufferAttributes
-        const position = this.#geometry.getAttribute("position") as THREE.BufferAttribute
-        const time = this.#geometry.getAttribute("aTime") as THREE.BufferAttribute
-        const strength = this.#geometry.getAttribute("aIntensity") as THREE.BufferAttribute
+        const position = this.#geometry.getAttribute("position") as BufferAttribute
+        const time = this.#geometry.getAttribute("aTime") as BufferAttribute
+        const strength = this.#geometry.getAttribute("aIntensity") as BufferAttribute
         const now = (this.context.viewer.dataClock() - this.#epoch) / 1000
         const start = accumulate ? this.#write : 0
         const xyz = position.array
@@ -441,7 +442,7 @@ export class CloudLayer {
     #updateRange(
         positions: ArrayLike<number>,
         intensity: ArrayLike<number> | undefined,
-        transform: THREE.Matrix4 | null,
+        transform: Matrix4 | null,
     ) {
         const look = this.settings.get().look
         const count = positions.length / 3
@@ -452,7 +453,7 @@ export class CloudLayer {
         if (look.colorMode === "intensity") {
             ;[low, high] = intensity ? [0, 255] : [0, 1]
         } else {
-            const e = transform?.elements ?? new THREE.Matrix4().elements
+            const e = transform?.elements ?? new Matrix4().elements
             const step = Math.max(1, Math.floor(count / 2048))
             const samples: number[] = []
             for (let index = 0; index < count; index += step) {

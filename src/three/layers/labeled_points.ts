@@ -2,7 +2,7 @@
 // fingerprint), geometry_msgs.PointStamped (a clicked point, a goal) and visualization_msgs.InteractiveMarkerUpdate
 // (dimos's named locations: the whole list, each pose a place by its name). A sphere and a text label each, colored by
 // kind from the theme (--entity-person / --entity-object / --entity-location, else --dimos-desktop--primary--fg--danger / --dimos-desktop--primary--fg--ok / --dimos-desktop--primary--fg--info).
-import * as THREE from "three"
+import { Group, InstancedMesh, Matrix4, MeshLambertMaterial, SphereGeometry, Vector3 } from "three"
 import { LabelPool } from "../labels.ts"
 import { cssColor } from "../robot_model.ts"
 import { type LayerContext, placeLayer, registerLayer, subscribeDecoded, type Topic } from "./registry.ts"
@@ -23,7 +23,7 @@ export interface EntityMarker {
 export interface LabeledPoint {
     label: string
     color: string
-    position: THREE.Vector3
+    position: Vector3
 }
 
 /** A point from props, placed through TF from `frame` (the fixed frame when absent). */
@@ -49,11 +49,11 @@ export function entitiesOf(bytes: Uint8Array): LabeledPoint[] {
     return list.map((entity) => ({
         label: `${entity.id}: ${String(entity.label).slice(0, 40)}`,
         color: ENTITY_COLORS[entity.type] ?? OTHER,
-        position: new THREE.Vector3(entity.x, entity.y, entity.z),
+        position: new Vector3(entity.x, entity.y, entity.z),
     }))
 }
 
-const sphere = new THREE.SphereGeometry(1, 16, 12)
+const sphere = new SphereGeometry(1, 16, 12)
 
 /** A decoded visualization_msgs.InteractiveMarkerUpdate (the fields the layer reads): dimos's named locations. */
 interface MarkerUpdateMessage {
@@ -72,7 +72,7 @@ export function namedLocationsOf(message: MarkerUpdateMessage): { points: Labele
         points: poses.map(({ pose, name }) => ({
             label: String(name ?? ""),
             color: ENTITY_COLORS.location,
-            position: new THREE.Vector3(pose?.position?.x ?? 0, pose?.position?.y ?? 0, pose?.position?.z ?? 0),
+            position: new Vector3(pose?.position?.x ?? 0, pose?.position?.y ?? 0, pose?.position?.z ?? 0),
         })),
     }
 }
@@ -84,9 +84,9 @@ interface PointStampedMessage {
 }
 
 export class LabeledPoints {
-    root = new THREE.Group()
+    root = new Group()
     #labels = new LabelPool()
-    #spheres: THREE.InstancedMesh<THREE.SphereGeometry, THREE.MeshLambertMaterial>
+    #spheres: InstancedMesh<SphereGeometry, MeshLambertMaterial>
     #stop: () => void = () => {}
     #frame: string | null = null
     #show: (entities: LabeledPoint[], frame: string, timestamp: number | undefined) => void
@@ -97,14 +97,14 @@ export class LabeledPoints {
 
     constructor(context: LayerContext, topic: Topic | null) {
         this.context = context
-        this.#spheres = new THREE.InstancedMesh(sphere, new THREE.MeshLambertMaterial(), 256)
+        this.#spheres = new InstancedMesh(sphere, new MeshLambertMaterial(), 256)
         this.#spheres.count = 0
         this.#spheres.frustumCulled = false
         this.root.add(this.#spheres, this.#labels.group)
         const show = (this.#show = (entities: LabeledPoint[], frame: string, timestamp: number | undefined) => {
             this.#frame = frame
             this.#labels.begin()
-            const matrix = new THREE.Matrix4()
+            const matrix = new Matrix4()
             const count = Math.min(entities.length, 256)
             for (let index = 0; index < count; index++) {
                 const entity = entities[index]
@@ -136,7 +136,7 @@ export class LabeledPoints {
                             ? message.value.map((entity: EntityMarker) => ({
                                 label: `${entity.id}: ${String(entity.label).slice(0, 40)}`,
                                 color: ENTITY_COLORS[entity.type] ?? OTHER,
-                                position: new THREE.Vector3(entity.x, entity.y, entity.z),
+                                position: new Vector3(entity.x, entity.y, entity.z),
                             }))
                             : entitiesOf(message.bytes),
                         "",
@@ -169,7 +169,7 @@ export class LabeledPoints {
                             {
                                 label: topic.name,
                                 color: `#${colorFor(topic.name).getHexString()}`,
-                                position: new THREE.Vector3(point.x, point.y, point.z),
+                                position: new Vector3(point.x, point.y, point.z),
                             },
                         ],
                         message.header?.frame_id ?? "",
@@ -191,7 +191,7 @@ export class LabeledPoints {
             // each point through its own frame; redrawn only when where they land changed
             const entities: LabeledPoint[] = []
             for (const item of this.#data) {
-                const position = new THREE.Vector3(...(item.position ?? [0, 0, 0]))
+                const position = new Vector3(...(item.position ?? [0, 0, 0]))
                 const matrix = !item.frame || item.frame === frame.fixedFrame
                     ? null
                     : this.context.tf.lookup(item.frame, frame.fixedFrame)

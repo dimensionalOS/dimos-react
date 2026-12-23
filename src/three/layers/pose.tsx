@@ -4,7 +4,7 @@
 // driven, kept in the fixed frame (bounded, configurable length; a jump leaves a gap instead of a streak). When the
 // data source knows a topic's whole route up front (a recording: `source.route(key)`), it's drawn faintly ahead of
 // the robot, and after a seek the trail is rebuilt from it up to the playhead instead of starting empty.
-import * as THREE from "three"
+import { AxesHelper, Group, Matrix4, Quaternion, Vector3 } from "three"
 import { useStore } from "../store.ts"
 import { themeColors } from "../../theme/theme.ts"
 import { FatLines } from "../lines.ts"
@@ -56,23 +56,23 @@ const MIN_STEP = 0.02
 
 /** A geometry_msgs Pose ({ position, orientation }), a `{ x, y, z, yaw }` shorthand or a Matrix4, as a Matrix4. */
 export function poseMatrix(
-    pose: PoseLike | THREE.Matrix4 | null | undefined,
-    out: THREE.Matrix4 = new THREE.Matrix4(),
-): THREE.Matrix4 {
+    pose: PoseLike | Matrix4 | null | undefined,
+    out: Matrix4 = new Matrix4(),
+): Matrix4 {
     if (pose?.isMatrix4) {
         return out.copy(pose)
     }
     if (pose && pose.position === undefined && (pose.x !== undefined || pose.yaw !== undefined)) {
-        const quaternion = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), pose.yaw ?? 0)
+        const quaternion = new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), pose.yaw ?? 0)
         return out.compose(
-            new THREE.Vector3(pose.x ?? 0, pose.y ?? 0, pose.z ?? 0),
+            new Vector3(pose.x ?? 0, pose.y ?? 0, pose.z ?? 0),
             quaternion,
-            new THREE.Vector3(1, 1, 1),
+            new Vector3(1, 1, 1),
         )
     }
     const position = pose?.position ?? {}
     const orientation = pose?.orientation ?? {}
-    const quaternion = new THREE.Quaternion(
+    const quaternion = new Quaternion(
         orientation.x ?? 0,
         orientation.y ?? 0,
         orientation.z ?? 0,
@@ -82,15 +82,15 @@ export function poseMatrix(
         quaternion.set(0, 0, 0, 1)
     }
     return out.compose(
-        new THREE.Vector3(position.x ?? 0, position.y ?? 0, position.z ?? 0),
+        new Vector3(position.x ?? 0, position.y ?? 0, position.z ?? 0),
         quaternion.normalize(),
-        new THREE.Vector3(1, 1, 1),
+        new Vector3(1, 1, 1),
     )
 }
 
 /** The pose inside a decoded message (any shape): Odometry / PoseWithCovarianceStamped (.pose.pose), PoseStamped (.pose), Pose. */
 // deno-lint-ignore no-explicit-any -- decoded pose messages of any shape
-export function poseOf(message: any): PoseLike | THREE.Matrix4 | null | undefined {
+export function poseOf(message: any): PoseLike | Matrix4 | null | undefined {
     return message?.pose?.pose ?? message?.pose ?? message
 }
 
@@ -115,14 +115,14 @@ function routeOf(source: DataSource, key: string): Promise<Route | null> {
 }
 
 export class PoseLayer {
-    root = new THREE.Group()
-    #axes: THREE.AxesHelper
+    root = new Group()
+    #axes: AxesHelper
     #trail: FatLines
     #ghost: FatLines
     #stop: () => void = () => {}
-    #pose: THREE.Matrix4 | null = null
+    #pose: Matrix4 | null = null
     #frame = ""
-    #last: THREE.Vector3 | null = null
+    #last: Vector3 | null = null
     #fixedFrame = ""
     #count = 0
     #since = performance.now()
@@ -138,7 +138,7 @@ export class PoseLayer {
         this.context = context
         this.topic = topic
         this.settings = settings
-        this.#axes = new THREE.AxesHelper(1)
+        this.#axes = new AxesHelper(1)
         this.#axes.matrixAutoUpdate = false
         this.#axes.visible = false
         this.root.add(this.#axes)
@@ -200,8 +200,8 @@ export class PoseLayer {
         this.#ghostFrame = world ? this.context.viewer.fixedFrame : ""
         if (route && world) {
             const jump = this.settings.get().jumpMeters
-            const a = new THREE.Vector3(),
-                b = new THREE.Vector3()
+            const a = new Vector3(),
+                b = new Vector3()
             for (let index = 1; index < route.points.length; index++) {
                 const [, ax, ay, az] = route.points[index - 1]
                 const [, bx, by, bz] = route.points[index]
@@ -231,7 +231,7 @@ export class PoseLayer {
         if (route && world && this.settings.get().trail) {
             const now = this.context.viewer.dataClock() / 1000
             const settings = this.settings.get()
-            const position = new THREE.Vector3()
+            const position = new Vector3()
             for (const [t, x, y, z] of route.points) {
                 if (t > now) {
                     break
@@ -240,7 +240,7 @@ export class PoseLayer {
                 if (this.#last && position.distanceTo(this.#last) <= settings.jumpMeters) {
                     this.#trail.push(this.#last.x, this.#last.y, this.#last.z, position.x, position.y, position.z)
                 }
-                this.#last = (this.#last ?? new THREE.Vector3()).copy(position)
+                this.#last = (this.#last ?? new Vector3()).copy(position)
             }
             if (this.#trail.count > settings.trailLength) {
                 this.#trail.shift(this.#trail.count - settings.trailLength)
@@ -251,15 +251,15 @@ export class PoseLayer {
     }
 
     /** Props data: `{ pose, frame?, timestamp? }` (pose: geometry_msgs Pose, `{ x, y, yaw }` or a Matrix4). */
-    setData(data: { pose?: PoseLike | THREE.Matrix4; frame?: string; timestamp?: number } | null | undefined) {
+    setData(data: { pose?: PoseLike | Matrix4; frame?: string; timestamp?: number } | null | undefined) {
         if (data?.pose) {
             this.#onPose(data.pose, data.frame ?? "", data.timestamp ?? Date.now())
         }
     }
 
-    #onPose(pose: PoseLike | THREE.Matrix4 | null | undefined, frame: string, timestamp: number | undefined) {
+    #onPose(pose: PoseLike | Matrix4 | null | undefined, frame: string, timestamp: number | undefined) {
         this.#frame = frame
-        this.#pose = poseMatrix(pose, this.#pose ?? new THREE.Matrix4())
+        this.#pose = poseMatrix(pose, this.#pose ?? new Matrix4())
         this.#count++
         const world = this.context.tf.lookup(frame, this.context.viewer.fixedFrame)
         if (!world) {
@@ -272,7 +272,7 @@ export class PoseLayer {
         const placed = world.clone().multiply(this.#pose)
         this.context.robotPose?.report(this.topic?.key ?? this, placed)
         this.context.onPose?.(placed)
-        const position = new THREE.Vector3().setFromMatrixPosition(placed)
+        const position = new Vector3().setFromMatrixPosition(placed)
         const settings = this.settings.get()
         if (settings.trail && this.#last) {
             const step = position.distanceTo(this.#last)
@@ -305,7 +305,7 @@ export class PoseLayer {
             const size = this.settings.get().axesSize
             this.#axes.visible = !!world && size > 0
             if (world) {
-                this.#axes.matrix.multiplyMatrices(world, this.#pose).scale(new THREE.Vector3().setScalar(size))
+                this.#axes.matrix.multiplyMatrices(world, this.#pose).scale(new Vector3().setScalar(size))
                 this.#axes.matrixWorldNeedsUpdate = true
                 this.context.setStatus({ problem: null, frame: this.#frame })
                 this.context.viewer.requestRender()

@@ -4,7 +4,18 @@
 // plan: the floor where it's free, costs from the floor color toward the wall color, lethal cells as a bright rim
 // around a dimmer body; unknown is clear. A map is gray. Colors come from the theme (--scene-floor, --scene-wall,
 // --scene-wall-rim, falling back to --dimos-desktop--primary--bg--panel / --dimos-desktop--primary--fg--accent). The texture is rebuilt in place for a same-size grid.
-import * as THREE from "three"
+import {
+    DataTexture,
+    DoubleSide,
+    Group,
+    Matrix4,
+    Mesh,
+    MeshBasicMaterial,
+    NearestFilter,
+    PlaneGeometry,
+    SRGBColorSpace,
+    Vector3,
+} from "three"
 import { type Store, useStore } from "../store.ts"
 import { themeColors } from "../../theme/theme.ts"
 import { cssColor } from "../robot_model.ts"
@@ -56,9 +67,9 @@ function planColors(): { floor: Rgb; body: Rgb; rim: Rgb; fg: Rgb } {
 }
 
 export class GridLayer {
-    root = new THREE.Group()
-    #mesh: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>
-    #texture: THREE.DataTexture | null = null
+    root = new Group()
+    #mesh: Mesh<PlaneGeometry, MeshBasicMaterial>
+    #texture: DataTexture | null = null
     #stop: () => void
     #unsubscribe: () => void
     #frame: string | null = null
@@ -71,9 +82,9 @@ export class GridLayer {
     constructor(context: LayerContext, topic: Topic, settings: Store<GridSettings>) {
         this.context = context
         this.settings = settings
-        this.#mesh = new THREE.Mesh(
-            new THREE.PlaneGeometry(1, 1),
-            new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide }),
+        this.#mesh = new Mesh(
+            new PlaneGeometry(1, 1),
+            new MeshBasicMaterial({ transparent: true, depthWrite: false, side: DoubleSide }),
         )
         this.#mesh.matrixAutoUpdate = false
         this.root.add(this.#mesh)
@@ -137,9 +148,9 @@ export class GridLayer {
         this.#frame = grid.header?.frame_id ?? ""
         if (!this.#texture || this.#texture.image.width !== width || this.#texture.image.height !== height) {
             this.#texture?.dispose()
-            this.#texture = new THREE.DataTexture(new Uint8Array(width * height * 4), width, height)
-            this.#texture.magFilter = THREE.NearestFilter
-            this.#texture.colorSpace = THREE.SRGBColorSpace
+            this.#texture = new DataTexture(new Uint8Array(width * height * 4), width, height)
+            this.#texture.magFilter = NearestFilter
+            this.#texture.colorSpace = SRGBColorSpace
             this.#mesh.material.map = this.#texture
             this.#mesh.material.needsUpdate = true
         }
@@ -169,12 +180,12 @@ export class GridLayer {
         }
         this.#texture.needsUpdate = true
         // the plane spans the grid, its corner at the origin pose (cell (0,0) is the first row of data)
-        const size = new THREE.Vector3(width * resolution, height * resolution, 1)
-        const center = new THREE.Matrix4().makeTranslation(size.x / 2, size.y / 2, this.settings.get().lift)
+        const size = new Vector3(width * resolution, height * resolution, 1)
+        const center = new Matrix4().makeTranslation(size.x / 2, size.y / 2, this.settings.get().lift)
         this.#mesh.matrix
             .copy(poseMatrix(origin))
             .multiply(center)
-            .multiply(new THREE.Matrix4().makeScale(size.x, size.y, 1))
+            .multiply(new Matrix4().makeScale(size.x, size.y, 1))
         this.context.setStatus({
             info: `${width}×${height} @ ${resolution.toFixed(2)} m · ${this.#frame || "no frame"}`,
         })

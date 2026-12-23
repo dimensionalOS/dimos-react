@@ -13,7 +13,8 @@
 //         },
 //         Settings: ({ settings, topic }) => h(...),  // optional, built from dimos-react components
 //     })
-import * as THREE from "three"
+import { Color } from "three"
+import type { Matrix4, Object3D } from "three"
 import type { ComponentType } from "react"
 import { decodeMessage } from "../../data.ts"
 import type { DataSource, Message, Topic } from "../../data.ts"
@@ -41,11 +42,11 @@ export interface LayerContext {
     robotPose: RobotPose
     options: { baseFrame?: string; cameraInfo?: Record<string, string> }
     /** a pose layer's pose, placed in the fixed frame (a <Layer>'s onPose) */
-    onPose?: (matrix: THREE.Matrix4) => void
+    onPose?: (matrix: Matrix4) => void
 }
 
 export interface LayerInstance {
-    root: THREE.Object3D
+    root: Object3D
     update?: (frame: FrameInfo) => void
     dispose: () => void
     reset?: () => void
@@ -87,7 +88,7 @@ export interface LayerCommonSettings {
 }
 
 /** Keeps `root` on top while `settings.onTop` says so; the returned function stops (and puts it back in the scene). */
-export function followOnTop(viewer: Viewer, root: THREE.Object3D, settings: Store<LayerCommonSettings>): () => void {
+export function followOnTop(viewer: Viewer, root: Object3D, settings: Store<LayerCommonSettings>): () => void {
     const apply = () => viewer.setOnTop(root, !!settings.get().onTop)
     apply()
     const off = settings.subscribe(apply)
@@ -155,7 +156,7 @@ export function allOverlayTypes(): readonly OverlayType[] {
  */
 export function placeLayer(
     context: LayerContext,
-    object: THREE.Object3D,
+    object: Object3D,
     frame: string,
     fixedFrame: string,
     stamp?: number,
@@ -220,8 +221,8 @@ export interface ColorRGBA {
 }
 
 /** std_msgs ColorRGBA → THREE.Color + alpha. */
-export function rgba(color: ColorRGBA | null | undefined): { color: THREE.Color; alpha: number } {
-    return { color: new THREE.Color(color?.r ?? 1, color?.g ?? 1, color?.b ?? 1), alpha: color?.a ?? 1 }
+export function rgba(color: ColorRGBA | null | undefined): { color: Color; alpha: number } {
+    return { color: new Color(color?.r ?? 1, color?.g ?? 1, color?.b ?? 1), alpha: color?.a ?? 1 }
 }
 
 /**
@@ -229,10 +230,10 @@ export function rgba(color: ColorRGBA | null | undefined): { color: THREE.Color;
  * the robot. The first topic to report keeps it until it goes away. One per Scene3D.
  */
 export class RobotPose {
-    matrix: THREE.Matrix4 | null = null
+    matrix: Matrix4 | null = null
     /** who reported it: a topic key, or the layer itself when it has no topic */
     source: unknown = null
-    report(source: unknown, matrix: THREE.Matrix4) {
+    report(source: unknown, matrix: Matrix4) {
         if (this.source === null || this.source === source) {
             this.source = source
             this.matrix = matrix

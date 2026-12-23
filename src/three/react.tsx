@@ -15,7 +15,8 @@
 //         h(RobotModel, { kind: "dog", frame: "base_link" }))
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react"
 import type { DependencyList, HTMLAttributes, MutableRefObject, ReactNode } from "react"
-import * as THREE from "three"
+import { Group, MathUtils, Matrix4, Vector3 } from "three"
+import type { Object3D } from "three"
 import { cx } from "../cx.ts"
 import { decodeMessage, parseKey, useDataSource, useTopicList } from "../data.ts"
 import { cameraStreamsFor } from "../components/camera.tsx"
@@ -84,7 +85,7 @@ export type SceneContextValue =
 
 /** What a custom layer's `create` (useLayer) returns. */
 export interface SceneLayer {
-    root?: THREE.Object3D
+    root?: Object3D
     update?(frame: FrameInfo): void
     reset?(): void
     dispose?(): void
@@ -219,7 +220,7 @@ export function useLayer<L extends SceneLayer>(
 export function placeInFixedFrame(
     viewer: Viewer,
     tf: TfTree,
-    object: THREE.Object3D,
+    object: Object3D,
     frame: string,
     fixedFrame: string,
     onStatus?: (status: LayerStatus) => void,
@@ -263,9 +264,9 @@ function layerContext(
 
 /** A click on the scene: the point under it, what it hit, and the click. */
 export interface ScenePick {
-    point: THREE.Vector3
+    point: Vector3
     on: string
-    object?: THREE.Object3D
+    object?: Object3D
     event: MouseEvent
 }
 
@@ -453,7 +454,7 @@ export function Scene3D({
     }, [viewer, fixed])
 
     // where the robot and the followed frame are, every frame; the camera follows the latter while following
-    const positions = useRef<{ robot: THREE.Vector3 | null; follow: THREE.Vector3 | null; framed: boolean }>({
+    const positions = useRef<{ robot: Vector3 | null; follow: Vector3 | null; framed: boolean }>({
         robot: null,
         follow: null,
         framed: false,
@@ -463,8 +464,8 @@ export function Scene3D({
             return
         }
         positions.current.framed = false
-        const robotAt = new THREE.Vector3()
-        const followAt = new THREE.Vector3()
+        const robotAt = new Vector3()
+        const followAt = new Vector3()
         const chase = new ChaseHeading()
         let lastFrameAt = 0
         const off = viewer.onFrame((frame) => {
@@ -477,7 +478,7 @@ export function Scene3D({
                 positions.current.framed = true
                 viewer.frame(robotPosition.clone(), viewDistance)
             }
-            let followed: THREE.Vector3 | null = null
+            let followed: Vector3 | null = null
             const followMatrix = !followFrame
                 ? null
                 : followFrame === robot
@@ -551,14 +552,14 @@ export function Scene3D({
                 }
                 const bounds = viewer.dataBounds()
                 if (bounds) {
-                    const size = bounds.getSize(new THREE.Vector3())
+                    const size = bounds.getSize(new Vector3())
                     viewer.frame(
-                        bounds.getCenter(new THREE.Vector3()),
-                        THREE.MathUtils.clamp(Math.max(size.x, size.y, size.z) * 1.2, 4, 300),
+                        bounds.getCenter(new Vector3()),
+                        MathUtils.clamp(Math.max(size.x, size.y, size.z) * 1.2, 4, 300),
                     )
                     return
                 }
-                viewer.frame(new THREE.Vector3(), viewDistance)
+                viewer.frame(new Vector3(), viewDistance)
             },
             /** Straight down on the area around the robot (or on everything drawn without one). */
             topDown() {
@@ -705,7 +706,7 @@ export interface LayerProps {
     /** props data handed to the instance's setData: its shape is up to the layer type */
     data?: unknown
     onStatus?: (status: LayerStatus) => void
-    onPose?: (matrix: THREE.Matrix4) => void
+    onPose?: (matrix: Matrix4) => void
 }
 
 /**
@@ -1045,7 +1046,7 @@ export interface PoseProps {
     /** axes, trail and route drawn over the clouds instead of depth-tested among them (default off; live) */
     onTop?: boolean
     route?: boolean
-    onPose?: (matrix: THREE.Matrix4) => void
+    onPose?: (matrix: Matrix4) => void
     onStatus?: (status: LayerStatus) => void
 }
 
@@ -1164,7 +1165,7 @@ export function RobotModel({
                 return null
             }
             let model = first
-            const root = new THREE.Group()
+            const root = new Group()
             root.add(model)
             const rebuild = () => {
                 disposeTree(model)
@@ -1174,8 +1175,8 @@ export function RobotModel({
                 viewer.requestRender()
             }
             addEventListener("dimos-react-theme", rebuild)
-            const local = new THREE.Matrix4()
-            const scaleVector = new THREE.Vector3()
+            const local = new Matrix4()
+            const scaleVector = new Vector3()
             return {
                 root,
                 update(frameInfo) {
@@ -1467,10 +1468,10 @@ export function KeyboardFly({ speed = 2, lookSpeed = 1.5, enabled = true }: Keyb
         addEventListener("keyup", keyup)
         addEventListener("blur", blur)
         const { camera, controls } = viewer
-        const forward = new THREE.Vector3()
-        const right = new THREE.Vector3()
-        const offset = new THREE.Vector3()
-        const move = new THREE.Vector3()
+        const forward = new Vector3()
+        const right = new Vector3()
+        const offset = new Vector3()
+        const move = new Vector3()
         let last = 0
         const off = viewer.onFrame(({ now }) => {
             const dt = last ? Math.min(0.1, (now - last) / 1000) : 0

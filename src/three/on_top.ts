@@ -1,7 +1,7 @@
 // Objects drawn over the rest of the scene (a layer's "Draw on top"): a second render pass after the depth buffer is
 // cleared, so clouds and voxels never hide them. Nothing about the objects changes but their three.js layer channel,
 // so it switches live: no new materials, no re-created layer.
-import * as THREE from "three"
+import type { Camera, Object3D, Scene } from "three"
 
 /** The three.js layer channel the on-top pass draws; the scene's own pass draws channel 0. */
 export const ON_TOP_CHANNEL = 1
@@ -9,15 +9,15 @@ export const ON_TOP_CHANNEL = 1
 /** What OnTopPass needs of a WebGLRenderer. */
 export interface PassRenderer {
     autoClear: boolean
-    render(scene: THREE.Object3D, camera: THREE.Camera): void
+    render(scene: Object3D, camera: Camera): void
     clearDepth(): void
 }
 
 export class OnTopPass {
-    #roots: Set<THREE.Object3D> = new Set()
+    #roots: Set<Object3D> = new Set()
 
     /** `object` and everything under it (children added later too) on top, or back in the scene. */
-    set(object: THREE.Object3D, on: boolean) {
+    set(object: Object3D, on: boolean) {
         if (on) {
             this.#roots.add(object)
             object.traverse((child) => child.layers.set(ON_TOP_CHANNEL))
@@ -26,7 +26,7 @@ export class OnTopPass {
         }
     }
 
-    has(object: THREE.Object3D): boolean {
+    has(object: Object3D): boolean {
         return this.#roots.has(object)
     }
 
@@ -36,7 +36,7 @@ export class OnTopPass {
     }
 
     /** The scene, then (when anything is on top) the on-top objects over it. Lights must be on ON_TOP_CHANNEL too. */
-    render(renderer: PassRenderer, scene: THREE.Scene, camera: THREE.Camera) {
+    render(renderer: PassRenderer, scene: Scene, camera: Camera) {
         if (!this.#roots.size) {
             renderer.render(scene, camera)
             return

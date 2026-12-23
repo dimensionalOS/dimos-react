@@ -1,7 +1,7 @@
 /** @jsxRuntime automatic */
 /** @jsxImportSource react */
 // geometry_msgs.PoseArray (candidate poses, particle clouds, waypoints): an arrow per pose along its +x.
-import * as THREE from "three"
+import { Group, Matrix4, Vector3 } from "three"
 import { useStore } from "../store.ts"
 import { FatLines } from "../lines.ts"
 import { cssColor } from "../robot_model.ts"
@@ -24,7 +24,7 @@ export interface ArrowSettings {
 type ArrayPose = (PoseLike & { pose?: PoseLike }) | null | undefined
 
 export class PoseArrayLayer {
-    root = new THREE.Group()
+    root = new Group()
     #lines: FatLines
     #stop: () => void = () => {}
     #unsubscribe: () => void
@@ -67,14 +67,14 @@ export class PoseArrayLayer {
         this.#lines.material.color.copy(cssColor(color, "white"))
         this.#lines.material.linewidth = width ?? 2.5
         this.#lines.clear()
-        const matrix = new THREE.Matrix4()
+        const matrix = new Matrix4()
         const points = [
-            new THREE.Vector3(),
-            new THREE.Vector3(length, 0, 0),
-            new THREE.Vector3(length * 0.7, length * 0.2, 0),
-            new THREE.Vector3(length * 0.7, -length * 0.2, 0),
+            new Vector3(),
+            new Vector3(length, 0, 0),
+            new Vector3(length * 0.7, length * 0.2, 0),
+            new Vector3(length * 0.7, -length * 0.2, 0),
         ]
-        const placed = points.map(() => new THREE.Vector3())
+        const placed = points.map(() => new Vector3())
         for (const pose of this.#poses ?? []) {
             poseMatrix(pose?.pose ?? pose, matrix)
             points.forEach((point, index) => placed[index].copy(point).applyMatrix4(matrix))

@@ -3,7 +3,8 @@
 // The TF tree drawn: an axes gizmo per frame (theme --dimos-desktop--robot--axis-x/y/z), its name, and a line to its parent. A big tree (an
 // arm, a humanoid) names only the robot's frame, the fixed frame and `named` past `maxNames`. Reading tf into the tree
 // is TfFeed's job (whether or not this layer is on).
-import * as THREE from "three"
+import { Group, Vector3 } from "three"
+import type { Color } from "three"
 import { type Store, useStore } from "../store.ts"
 import { themeColors } from "../../theme/theme.ts"
 import { FatLines } from "../lines.ts"
@@ -32,13 +33,13 @@ export const TF_DEFAULTS: Required<TfSettings> = {
 }
 
 export class TfFramesLayer {
-    root = new THREE.Group()
+    root = new Group()
     #axes: FatLines
     #links: FatLines
     #labels = new LabelPool("dr-scene-label dr-frame-label")
     #version = -1
     #fixedFrame = ""
-    #colors: THREE.Color[] = []
+    #colors: Color[] = []
     #unsubscribe: () => void
     settings: Store<TfSettings>
     context: LayerContext
@@ -78,13 +79,13 @@ export class TfFramesLayer {
         this.#fixedFrame = frame.fixedFrame
         const settings: Required<TfSettings> = { ...TF_DEFAULTS, ...this.settings.get() }
         const snapshot = tf.snapshot()
-        const unit = [new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1)]
+        const unit = [new Vector3(1, 0, 0), new Vector3(0, 1, 0), new Vector3(0, 0, 1)]
         this.#axes.clear()
         this.#links.clear()
         this.#labels.begin()
-        const origin = new THREE.Vector3(),
-            tip = new THREE.Vector3(),
-            parent = new THREE.Vector3()
+        const origin = new Vector3(),
+            tip = new Vector3(),
+            parent = new Vector3()
         const baseFrame = this.context.options?.baseFrame
         let unplaced = 0
         for (const name of snapshot.frames.slice(0, settings.maxFrames)) {

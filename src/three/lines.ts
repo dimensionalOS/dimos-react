@@ -1,13 +1,14 @@
 // Screen-space thick lines (three's LineSegments2) over a preallocated buffer, so trails and paths can grow or be
 // replaced every message without allocating: write segments, bump the count. Ported from dim-controller.
-import * as THREE from "three"
+import { DynamicDrawUsage, InstancedInterleavedBuffer, InterleavedBufferAttribute, Vector3 } from "three"
+import type { ColorRepresentation, Matrix4, Vector2 } from "three"
 import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js"
 import { LineSegments2 } from "three/examples/jsm/lines/LineSegments2.js"
 import { LineSegmentsGeometry } from "three/examples/jsm/lines/LineSegmentsGeometry.js"
 
 export interface FatLinesOptions {
     width: number
-    color?: THREE.ColorRepresentation
+    color?: ColorRepresentation
     vertexColors?: boolean
     capacity?: number
     opacity?: number
@@ -29,8 +30,8 @@ export class FatLines {
     /** allocated by the constructor */
     #positions: Float32Array | null = null
     #colors: Float32Array | null = null
-    #positionBuffer: THREE.InstancedInterleavedBuffer | null = null
-    #colorBuffer: THREE.InstancedInterleavedBuffer | null = null
+    #positionBuffer: InstancedInterleavedBuffer | null = null
+    #colorBuffer: InstancedInterleavedBuffer | null = null
     #capacity = 0
     #dirtyFrom = 0
     count = 0
@@ -38,7 +39,7 @@ export class FatLines {
     /**
      * @param resolution the view size in CSS px (Viewer.resolution), shared so widths stay in px
      */
-    constructor(resolution: THREE.Vector2, options: FatLinesOptions) {
+    constructor(resolution: Vector2, options: FatLinesOptions) {
         this.material = new LineMaterial({
             linewidth: options.width,
             color: options.vertexColors ? 0xffffff : (options.color ?? 0xffffff),
@@ -61,20 +62,20 @@ export class FatLines {
         }
         this.#positions = positions
         this.#dirtyFrom = 0
-        const positionBuffer = new THREE.InstancedInterleavedBuffer(positions, 6, 1).setUsage(THREE.DynamicDrawUsage)
+        const positionBuffer = new InstancedInterleavedBuffer(positions, 6, 1).setUsage(DynamicDrawUsage)
         this.#positionBuffer = positionBuffer
-        this.#geometry.setAttribute("instanceStart", new THREE.InterleavedBufferAttribute(positionBuffer, 3, 0))
-        this.#geometry.setAttribute("instanceEnd", new THREE.InterleavedBufferAttribute(positionBuffer, 3, 3))
+        this.#geometry.setAttribute("instanceStart", new InterleavedBufferAttribute(positionBuffer, 3, 0))
+        this.#geometry.setAttribute("instanceEnd", new InterleavedBufferAttribute(positionBuffer, 3, 3))
         if (withColors) {
             const colors = new Float32Array(capacity * 6)
             if (this.#colors) {
                 colors.set(this.#colors.subarray(0, this.count * 6))
             }
             this.#colors = colors
-            const colorBuffer = new THREE.InstancedInterleavedBuffer(colors, 6, 1).setUsage(THREE.DynamicDrawUsage)
+            const colorBuffer = new InstancedInterleavedBuffer(colors, 6, 1).setUsage(DynamicDrawUsage)
             this.#colorBuffer = colorBuffer
-            this.#geometry.setAttribute("instanceColorStart", new THREE.InterleavedBufferAttribute(colorBuffer, 3, 0))
-            this.#geometry.setAttribute("instanceColorEnd", new THREE.InterleavedBufferAttribute(colorBuffer, 3, 3))
+            this.#geometry.setAttribute("instanceColorStart", new InterleavedBufferAttribute(colorBuffer, 3, 0))
+            this.#geometry.setAttribute("instanceColorEnd", new InterleavedBufferAttribute(colorBuffer, 3, 3))
         }
         this.#capacity = capacity
     }
@@ -145,7 +146,7 @@ export class FatLines {
 /** Twelve edges of a box centered at the origin with full sizes (x, y, z), pushed into `lines` through `matrix`. */
 export function pushBox(
     lines: FatLines,
-    matrix: THREE.Matrix4,
+    matrix: Matrix4,
     size: { x: number; y: number; z: number },
     color?: RgbColor | null,
 ) {
@@ -161,7 +162,7 @@ export function pushBox(
         [hx, -hy, hz],
         [hx, hy, hz],
         [-hx, hy, hz],
-    ].map(([x, y, z]) => new THREE.Vector3(x, y, z).applyMatrix4(matrix))
+    ].map(([x, y, z]) => new Vector3(x, y, z).applyMatrix4(matrix))
     const edges = [
         [0, 1],
         [1, 2],

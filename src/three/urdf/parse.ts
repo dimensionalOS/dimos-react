@@ -1,7 +1,8 @@
 // A URDF read into a RobotDescription (description.ts): parseUrdf turns the XML into links, joints and geometry, with
 // meshes named by their URI and loaded apart (meshGeometry: STL, OBJ, DAE, PLY). decodeMeshFile reads a
 // files.MeshFile, the way dimos's UrdfManager answers a /file_request with a file's own bytes.
-import * as THREE from "three"
+import { BufferGeometry, Euler, Quaternion } from "three"
+import type { Mesh, Object3D } from "three"
 import { STLLoader } from "three/examples/jsm/loaders/STLLoader.js"
 import { OBJLoader } from "three/examples/jsm/loaders/OBJLoader.js"
 import { ColladaLoader } from "three/examples/jsm/loaders/ColladaLoader.js"
@@ -23,7 +24,7 @@ function originOf(element: Element | null): Origin {
     const xyz = numbers(element?.getAttribute("xyz"), [0, 0, 0])
     const [roll, pitch, yaw] = numbers(element?.getAttribute("rpy"), [0, 0, 0])
     // URDF rpy is fixed-axis roll, pitch, yaw: R = Rz(yaw) Ry(pitch) Rx(roll), three's "ZYX" order
-    const quaternion = new THREE.Quaternion().setFromEuler(new THREE.Euler(roll, pitch, yaw, "ZYX"))
+    const quaternion = new Quaternion().setFromEuler(new Euler(roll, pitch, yaw, "ZYX"))
     return { xyz, quat: [quaternion.x, quaternion.y, quaternion.z, quaternion.w] }
 }
 
@@ -181,17 +182,17 @@ export function decodeMeshFile(bytes: Uint8Array): { ts: number; uri: string; da
 }
 
 /** An OBJ or DAE scene's meshes as one geometry: positions, its normals (else smooth ones per part), uvs when every part has them. */
-function mergedMeshes(scene: THREE.Object3D): THREE.BufferGeometry {
+function mergedMeshes(scene: Object3D): BufferGeometry {
     scene.updateMatrixWorld(true)
-    const parts: THREE.BufferGeometry[] = []
-    const meshes: THREE.Mesh[] = []
+    const parts: BufferGeometry[] = []
+    const meshes: Mesh[] = []
     scene.traverse((object) => {
-        const mesh = object as THREE.Mesh
+        const mesh = object as Mesh
         if (mesh.isMesh && mesh.geometry.attributes.position) meshes.push(mesh)
     })
     const withUvs = meshes.length > 0 && meshes.every((mesh) => mesh.geometry.attributes.uv)
     for (const mesh of meshes) {
-        const part = new THREE.BufferGeometry()
+        const part = new BufferGeometry()
         part.setAttribute("position", mesh.geometry.attributes.position.clone())
         if (withUvs) part.setAttribute("uv", mesh.geometry.attributes.uv.clone())
         part.setIndex(mesh.geometry.index ? mesh.geometry.index.clone() : null)
@@ -210,10 +211,10 @@ function mergedMeshes(scene: THREE.Object3D): THREE.BufferGeometry {
 }
 
 /** A mesh file (STL binary or ASCII, OBJ, DAE, PLY, a USD layer of meshes) as a BufferGeometry in meters, its kind told by the URI's extension. */
-export function meshGeometry(uri: string, data: Uint8Array): THREE.BufferGeometry {
+export function meshGeometry(uri: string, data: Uint8Array): BufferGeometry {
     const extension = uri.split("?")[0].split(".").pop()?.toLowerCase()
     const buffer = data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer
-    let geometry: THREE.BufferGeometry
+    let geometry: BufferGeometry
     if (extension === "stl") {
         geometry = new STLLoader().parse(buffer)
     } else if (extension === "ply") {

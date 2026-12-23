@@ -2,7 +2,28 @@
 // Front, Right, ...), an edge or a corner to orbit there (the 26 standard views, keeping the target and distance), or
 // drag it to orbit. Z is up: Top is +z, Front looks along +y (from -y), Right along -x (from +x). It draws on its own
 // small canvas, so its clicks never reach the scene's picking.
-import * as THREE from "three"
+import {
+    BoxGeometry,
+    CanvasTexture,
+    EdgesGeometry,
+    Group,
+    LineBasicMaterial,
+    LineSegments,
+    MathUtils,
+    Matrix4,
+    Mesh,
+    MeshBasicMaterial,
+    OrthographicCamera,
+    PlaneGeometry,
+    Quaternion,
+    Raycaster,
+    Scene,
+    Spherical,
+    SRGBColorSpace,
+    Vector2,
+    Vector3,
+    WebGLRenderer,
+} from "three"
 import { themeColors } from "../theme/theme.ts"
 import type { Viewer } from "./viewer.ts"
 
@@ -43,8 +64,8 @@ export function regionLabel([x, y, z]: CubeRegion): string {
  * The direction to look from (target → camera, unit) for a region. Straight above or below gets a hair of -y, so the
  * screen's up stays +y (OrbitControls can't look exactly along its up axis).
  */
-export function regionDirection([x, y, z]: CubeRegion): THREE.Vector3 {
-    const direction = new THREE.Vector3(x, y, z)
+export function regionDirection([x, y, z]: CubeRegion): Vector3 {
+    const direction = new Vector3(x, y, z)
     if (x === 0 && y === 0) {
         direction.y = -0.002
     }
@@ -52,10 +73,10 @@ export function regionDirection([x, y, z]: CubeRegion): THREE.Vector3 {
 }
 
 /** The highlight box of a region: its center and size, cube-local, a little proud of the surface. */
-export function regionBox(region: CubeRegion, band = EDGE_BAND): { center: THREE.Vector3; size: THREE.Vector3 } {
+export function regionBox(region: CubeRegion, band = EDGE_BAND): { center: Vector3; size: Vector3 } {
     const proud = 0.04
-    const center = new THREE.Vector3()
-    const size = new THREE.Vector3()
+    const center = new Vector3()
+    const size = new Vector3()
     region.forEach((value, axis) => {
         if (value === 0) {
             center.setComponent(axis, 0)
@@ -79,7 +100,7 @@ const faceColors = () => {
     }
 }
 
-function faceTexture(label: string, colors: ReturnType<typeof faceColors>, anisotropy: number): THREE.CanvasTexture {
+function faceTexture(label: string, colors: ReturnType<typeof faceColors>, anisotropy: number): CanvasTexture {
     // big enough that the face is drawn from it shrunk, never stretched, even supersampled on a 2x screen
     const size = 512
     const canvas = document.createElement("canvas")
@@ -101,8 +122,8 @@ function faceTexture(label: string, colors: ReturnType<typeof faceColors>, aniso
         context.font = `700 ${label.length > 5 ? 100 : 116}px ${colors.font}`
         context.fillText(label.toUpperCase(), size / 2, size / 2 + 4)
     }
-    const texture = new THREE.CanvasTexture(canvas)
-    texture.colorSpace = THREE.SRGBColorSpace
+    const texture = new CanvasTexture(canvas)
+    texture.colorSpace = SRGBColorSpace
     texture.anisotropy = anisotropy
     return texture
 }
@@ -118,27 +139,27 @@ export interface ViewCubeOptions {
 export class ViewCube {
     readonly canvas: HTMLCanvasElement
     #viewer: Viewer
-    #renderer: THREE.WebGLRenderer
+    #renderer: WebGLRenderer
     #size: number
     #supersample: number
     #densityQuery: MediaQueryList | null = null
-    #scene = new THREE.Scene()
-    #camera = new THREE.OrthographicCamera(-1.85, 1.85, 1.85, -1.85, 0.1, 50)
-    #cube = new THREE.Group()
-    #pickBox = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2), new THREE.MeshBasicMaterial({ visible: false }))
-    #highlight = new THREE.Mesh(
-        new THREE.BoxGeometry(1, 1, 1),
-        new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.55, depthWrite: false }),
+    #scene = new Scene()
+    #camera = new OrthographicCamera(-1.85, 1.85, 1.85, -1.85, 0.1, 50)
+    #cube = new Group()
+    #pickBox = new Mesh(new BoxGeometry(2, 2, 2), new MeshBasicMaterial({ visible: false }))
+    #highlight = new Mesh(
+        new BoxGeometry(1, 1, 1),
+        new MeshBasicMaterial({ transparent: true, opacity: 0.55, depthWrite: false }),
     )
-    #edges = new THREE.LineSegments(
-        new THREE.EdgesGeometry(new THREE.BoxGeometry(2, 2, 2)),
-        new THREE.LineBasicMaterial({ transparent: true, opacity: 0.9 }),
+    #edges = new LineSegments(
+        new EdgesGeometry(new BoxGeometry(2, 2, 2)),
+        new LineBasicMaterial({ transparent: true, opacity: 0.9 }),
     )
-    #faces: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>[] = []
+    #faces: Mesh<PlaneGeometry, MeshBasicMaterial>[] = []
     #hover: CubeRegion | null = null
-    #lastQuaternion = new THREE.Quaternion(NaN, NaN, NaN, NaN)
+    #lastQuaternion = new Quaternion(NaN, NaN, NaN, NaN)
     #dirty = true
-    #raycaster = new THREE.Raycaster()
+    #raycaster = new Raycaster()
     #drag: { x: number; y: number; moved: boolean; id: number } | null = null
     #offFrame: () => void
     #onTheme = () => this.setTheme()
@@ -151,7 +172,7 @@ export class ViewCube {
         this.#viewer = viewer
         this.#size = size
         this.#supersample = supersample
-        this.#renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true })
+        this.#renderer = new WebGLRenderer({ antialias: true, alpha: true })
         this.#fitPixels()
         this.#renderer.setClearColor(0x000000, 0)
         this.canvas = this.#renderer.domElement
@@ -161,11 +182,11 @@ export class ViewCube {
         parent.appendChild(this.canvas)
 
         for (const face of FACES) {
-            const normal = new THREE.Vector3(...face.normal)
-            const up = new THREE.Vector3(...face.up)
+            const normal = new Vector3(...face.normal)
+            const up = new Vector3(...face.up)
             const right = up.clone().cross(normal)
-            const mesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.MeshBasicMaterial())
-            mesh.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(right, up, normal))
+            const mesh = new Mesh(new PlaneGeometry(2, 2), new MeshBasicMaterial())
+            mesh.quaternion.setFromRotationMatrix(new Matrix4().makeBasis(right, up, normal))
             mesh.position.copy(normal)
             mesh.userData.label = face.label
             this.#faces.push(mesh)
@@ -236,7 +257,7 @@ export class ViewCube {
 
     #regionAt(event: PointerEvent): CubeRegion | null {
         const rect = this.canvas.getBoundingClientRect()
-        const ndc = new THREE.Vector2(
+        const ndc = new Vector2(
             ((event.clientX - rect.left) / rect.width) * 2 - 1,
             -((event.clientY - rect.top) / rect.height) * 2 + 1,
         )
@@ -321,11 +342,11 @@ export class ViewCube {
     #orbit(dx: number, dy: number) {
         const viewer = this.#viewer
         const offset = viewer.camera.position.clone().sub(viewer.controls.target)
-        const spherical = new THREE.Spherical().setFromVector3(new THREE.Vector3(offset.x, offset.z, -offset.y))
+        const spherical = new Spherical().setFromVector3(new Vector3(offset.x, offset.z, -offset.y))
         spherical.theta -= dx * 0.012
-        spherical.phi = THREE.MathUtils.clamp(spherical.phi - dy * 0.012, 0.001, viewer.controls.maxPolarAngle)
-        const turned = new THREE.Vector3().setFromSpherical(spherical)
-        viewer.viewFrom(new THREE.Vector3(turned.x, -turned.z, turned.y).normalize(), { animate: false })
+        spherical.phi = MathUtils.clamp(spherical.phi - dy * 0.012, 0.001, viewer.controls.maxPolarAngle)
+        const turned = new Vector3().setFromSpherical(spherical)
+        viewer.viewFrom(new Vector3(turned.x, -turned.z, turned.y).normalize(), { animate: false })
     }
 
     dispose() {
@@ -339,9 +360,9 @@ export class ViewCube {
         this.canvas.removeEventListener("pointercancel", this.#onCancel)
         this.canvas.removeEventListener("wheel", this.#onWheel)
         this.#scene.traverse((object) => {
-            const mesh = object as THREE.Mesh
+            const mesh = object as Mesh
             mesh.geometry?.dispose()
-            const material = mesh.material as THREE.MeshBasicMaterial | undefined
+            const material = mesh.material as MeshBasicMaterial | undefined
             material?.map?.dispose()
             material?.dispose()
         })

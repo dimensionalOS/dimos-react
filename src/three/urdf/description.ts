@@ -1,7 +1,8 @@
 // A robot's description (a URDF as parseUrdf reads it): links with their visual and collision geometry (meshes named
 // by their URI, loaded apart), joints (origin, axis, limits, mimic), the base link and the base's pose in the world. Kinematics does the
 // forward kinematics from joint positions.
-import * as THREE from "three"
+import { Matrix4, Quaternion, Vector3 } from "three"
+import type { BufferGeometry } from "three"
 
 export type V3 = [number, number, number]
 type Q = [number, number, number, number]
@@ -48,7 +49,7 @@ export interface DescriptionGeometry {
     origin: Origin
     mesh?: string
     /** a mesh authored in the layer itself (a Mesh prim's own points), built in the origin's frame */
-    geometry?: THREE.BufferGeometry
+    geometry?: BufferGeometry
     scale?: V3
     size?: V3
     radius?: number
@@ -198,10 +199,10 @@ export interface RobotDescription {
 }
 
 const originMatrix = (origin: Origin) =>
-    new THREE.Matrix4().compose(
-        new THREE.Vector3(...origin.xyz),
-        new THREE.Quaternion(...origin.quat),
-        new THREE.Vector3(1, 1, 1),
+    new Matrix4().compose(
+        new Vector3(...origin.xyz),
+        new Quaternion(...origin.quat),
+        new Vector3(1, 1, 1),
     )
 
 /** Joint positions by name: a URDF joint's own name, or the name after a prefix (`arm/joint1` → `joint1`). */
@@ -211,7 +212,7 @@ export class Kinematics {
     /** joints by child link, and the tree order (parents before children) */
     readonly #byChild = new Map<string, DescriptionJoint>()
     readonly #order: DescriptionJoint[] = []
-    readonly #origins = new Map<string, THREE.Matrix4>()
+    readonly #origins = new Map<string, Matrix4>()
     readonly root: string
     /** Every link no joint names as a child. A robot standing in a scene is one of these: its own root is
      * placed by TF, not welded to the room, so the scene's description has one root per robot plus the
@@ -260,13 +261,13 @@ export class Kinematics {
     }
 
     /** Every link's pose relative to the root link. */
-    linkPoses(positions: JointPositions): Map<string, THREE.Matrix4> {
+    linkPoses(positions: JointPositions): Map<string, Matrix4> {
         // Each root at the origin of its own tree; a caller that knows where a root really is (TF) replaces it.
-        const poses = new Map<string, THREE.Matrix4>(this.roots.map((root) => [root, new THREE.Matrix4()]))
-        const motion = new THREE.Matrix4()
-        const axis = new THREE.Vector3()
+        const poses = new Map<string, Matrix4>(this.roots.map((root) => [root, new Matrix4()]))
+        const motion = new Matrix4()
+        const axis = new Vector3()
         for (const joint of this.#order) {
-            const parent = poses.get(joint.parent) ?? new THREE.Matrix4()
+            const parent = poses.get(joint.parent) ?? new Matrix4()
             const pose = parent.clone().multiply(this.#origins.get(joint.name)!)
             const value = this.position(joint, positions)
             axis.set(...joint.axis).normalize()
@@ -295,11 +296,11 @@ export class Kinematics {
     }
 
     /** Each movable joint's position read back from its child link's pose in its parent's (`relative(child, parent)`, e.g. TF). */
-    positionsFrom(relative: (child: string, parent: string) => THREE.Matrix4 | null): JointPositions {
+    positionsFrom(relative: (child: string, parent: string) => Matrix4 | null): JointPositions {
         const positions: JointPositions = {}
-        const motion = new THREE.Matrix4()
-        const rotation = new THREE.Quaternion()
-        const translation = new THREE.Vector3()
+        const motion = new Matrix4()
+        const rotation = new Quaternion()
+        const translation = new Vector3()
         for (const joint of this.joints.values()) {
             if (joint.type !== "revolute" && joint.type !== "continuous" && joint.type !== "prismatic") {
                 continue
@@ -309,13 +310,13 @@ export class Kinematics {
                 continue
             }
             motion.copy(this.#origins.get(joint.name)!).invert().multiply(pose)
-            const axis = new THREE.Vector3(...joint.axis).normalize()
+            const axis = new Vector3(...joint.axis).normalize()
             if (joint.type === "prismatic") {
                 positions[joint.name] = translation.setFromMatrixPosition(motion).dot(axis)
             } else {
                 rotation.setFromRotationMatrix(motion)
                 positions[joint.name] = 2 *
-                    Math.atan2(new THREE.Vector3(rotation.x, rotation.y, rotation.z).dot(axis), rotation.w)
+                    Math.atan2(new Vector3(rotation.x, rotation.y, rotation.z).dot(axis), rotation.w)
             }
         }
         return positions
@@ -345,6 +346,6 @@ export function urdfPositions(
 }
 
 /** The base link's pose in the base frame (the world, usually). */
-export function basePose(description: RobotDescription): THREE.Matrix4 {
+export function basePose(description: RobotDescription): Matrix4 {
     return originMatrix(description.base_pose)
 }

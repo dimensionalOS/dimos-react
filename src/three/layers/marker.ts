@@ -1,7 +1,24 @@
 // visualization_msgs.Marker / MarkerArray: every marker type RViz draws except meshes (MESH_RESOURCE shows its bounding
 // box and is reported). Markers are kept by (ns, id), replaced on ADD, removed on DELETE/DELETEALL or when their
 // lifetime runs out (on the data clock, so a paused replay keeps them), and each is placed by its own header's frame.
-import * as THREE from "three"
+import {
+    BoxGeometry,
+    BufferGeometry,
+    ConeGeometry,
+    CylinderGeometry,
+    DoubleSide,
+    Float32BufferAttribute,
+    Group,
+    InstancedMesh,
+    Matrix4,
+    Mesh,
+    MeshLambertMaterial,
+    Points,
+    PointsMaterial,
+    SphereGeometry,
+    Vector3,
+} from "three"
+import type { Color, Object3D } from "three"
 import { disposeTree } from "../robot_model.ts"
 import { FatLines } from "../lines.ts"
 import { LabelPool } from "../labels.ts"
@@ -50,37 +67,37 @@ export interface MarkerMessages extends MarkerMessage {
 }
 
 interface KeptMarker {
-    object: THREE.Object3D
+    object: Object3D
     frame: string
-    pose: THREE.Matrix4
+    pose: Matrix4
     expiresAt: number
     label?: { text: string; color: string }
 }
 
-const unitBox = new THREE.BoxGeometry(1, 1, 1)
-const unitSphere = new THREE.SphereGeometry(0.5, 20, 14)
+const unitBox = new BoxGeometry(1, 1, 1)
+const unitSphere = new SphereGeometry(0.5, 20, 14)
 // three's cylinders run along Y; markers' along Z
-const unitCylinder = new THREE.CylinderGeometry(0.5, 0.5, 1, 24).rotateX(Math.PI / 2)
-const unitCone = new THREE.ConeGeometry(0.5, 1, 20)
-const shared: Set<THREE.BufferGeometry> = new Set([unitBox, unitSphere, unitCylinder, unitCone])
+const unitCylinder = new CylinderGeometry(0.5, 0.5, 1, 24).rotateX(Math.PI / 2)
+const unitCone = new ConeGeometry(0.5, 1, 20)
+const shared: Set<BufferGeometry> = new Set([unitBox, unitSphere, unitCylinder, unitCone])
 
-function material(color: ColorMessage): THREE.MeshLambertMaterial {
+function material(color: ColorMessage): MeshLambertMaterial {
     const { color: rgb, alpha } = rgba(color)
-    return new THREE.MeshLambertMaterial({ color: rgb, transparent: alpha < 1, opacity: alpha, side: THREE.DoubleSide })
+    return new MeshLambertMaterial({ color: rgb, transparent: alpha < 1, opacity: alpha, side: DoubleSide })
 }
 
-function arrow(marker: MarkerMessage): THREE.Group {
-    const group = new THREE.Group()
+function arrow(marker: MarkerMessage): Group {
+    const group = new Group()
     const scale = marker.scale ?? {}
-    let start = new THREE.Vector3(),
-        end = new THREE.Vector3(scale.x || 1, 0, 0)
+    let start = new Vector3(),
+        end = new Vector3(scale.x || 1, 0, 0)
     let shaft = scale.y || 0.05,
         head = scale.z || 0.1,
         headLength = 0
     if (marker.points && marker.points.length >= 2) {
         // points form: start→end, scale = shaft diameter, head diameter, head length
-        start = new THREE.Vector3(marker.points[0].x, marker.points[0].y, marker.points[0].z)
-        end = new THREE.Vector3(marker.points[1].x, marker.points[1].y, marker.points[1].z)
+        start = new Vector3(marker.points[0].x, marker.points[0].y, marker.points[0].z)
+        end = new Vector3(marker.points[1].x, marker.points[1].y, marker.points[1].z)
         shaft = scale.x || 0.05
         head = scale.y || shaft * 2
         headLength = scale.z || 0
@@ -89,31 +106,31 @@ function arrow(marker: MarkerMessage): THREE.Group {
     const length = direction.length() || 1e-3
     headLength = headLength || Math.min(length * 0.3, head * 1.5)
     const paint = material(marker.color)
-    const body = new THREE.Mesh(unitCylinder, paint)
+    const body = new Mesh(unitCylinder, paint)
     body.scale.set(shaft, shaft, Math.max(1e-3, length - headLength))
     body.position.set(0, 0, (length - headLength) / 2)
-    const tip = new THREE.Mesh(unitCone, paint)
+    const tip = new Mesh(unitCone, paint)
     tip.rotation.x = Math.PI / 2
     tip.scale.set(head, headLength, head)
     tip.position.set(0, 0, length - headLength / 2)
     group.add(body, tip)
     group.position.copy(start)
-    group.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), direction.normalize())
-    const wrapper = new THREE.Group()
+    group.quaternion.setFromUnitVectors(new Vector3(0, 0, 1), direction.normalize())
+    const wrapper = new Group()
     wrapper.add(group)
     return wrapper
 }
 
-const pointsOf = (marker: MarkerMessage): THREE.Vector3[] =>
-    (marker.points ?? []).map((point) => new THREE.Vector3(point.x, point.y, point.z))
+const pointsOf = (marker: MarkerMessage): Vector3[] =>
+    (marker.points ?? []).map((point) => new Vector3(point.x, point.y, point.z))
 
-function colorsOf(marker: MarkerMessage, count: number): THREE.Color[] | null {
+function colorsOf(marker: MarkerMessage, count: number): Color[] | null {
     const list = marker.colors ?? []
     return list.length === count ? list.map((color) => rgba(color).color) : null
 }
 
 export class MarkerLayer {
-    root = new THREE.Group()
+    root = new Group()
     #kept: Map<string, KeptMarker> = new Map()
     #labels = new LabelPool()
     #stop: () => void
@@ -171,12 +188,12 @@ export class MarkerLayer {
         this.root.add(object)
     }
 
-    #build(marker: MarkerMessage): THREE.Group | null {
+    #build(marker: MarkerMessage): Group | null {
         const scale = marker.scale ?? { x: 1, y: 1, z: 1 }
-        const sized = (geometry: THREE.BufferGeometry) => {
-            const mesh = new THREE.Mesh(geometry, material(marker.color))
+        const sized = (geometry: BufferGeometry) => {
+            const mesh = new Mesh(geometry, material(marker.color))
             mesh.scale.set(scale.x || 1e-3, scale.y || 1e-3, scale.z || 1e-3)
-            const group = new THREE.Group()
+            const group = new Group()
             group.add(mesh)
             return group
         }
@@ -212,20 +229,20 @@ export class MarkerLayer {
                     lines.push(a.x, a.y, a.z, b.x, b.y, b.z, perPoint?.[index])
                 }
                 lines.commit()
-                const group = new THREE.Group()
+                const group = new Group()
                 group.add(lines.object)
                 return group
             }
             case MARKER_TYPE.CUBE_LIST:
             case MARKER_TYPE.SPHERE_LIST: {
                 const list = pointsOf(marker)
-                const mesh = new THREE.InstancedMesh(
+                const mesh = new InstancedMesh(
                     marker.type === MARKER_TYPE.CUBE_LIST ? unitBox : unitSphere,
                     material(marker.color),
                     Math.max(1, list.length),
                 )
                 const perPoint = colorsOf(marker, list.length)
-                const matrix = new THREE.Matrix4()
+                const matrix = new Matrix4()
                 list.forEach((point, index) => {
                     mesh.setMatrixAt(
                         index,
@@ -237,27 +254,27 @@ export class MarkerLayer {
                 })
                 mesh.count = list.length
                 mesh.frustumCulled = false
-                const group = new THREE.Group()
+                const group = new Group()
                 group.add(mesh)
                 return group
             }
             case MARKER_TYPE.POINTS: {
                 const list = pointsOf(marker)
-                const geometry = new THREE.BufferGeometry().setFromPoints(list)
+                const geometry = new BufferGeometry().setFromPoints(list)
                 const perPoint = colorsOf(marker, list.length)
                 if (perPoint) {
                     geometry.setAttribute(
                         "color",
-                        new THREE.Float32BufferAttribute(
+                        new Float32BufferAttribute(
                             perPoint.flatMap((color) => [color.r, color.g, color.b]),
                             3,
                         ),
                     )
                 }
                 const { color, alpha } = rgba(marker.color)
-                const cloud = new THREE.Points(
+                const cloud = new Points(
                     geometry,
-                    new THREE.PointsMaterial({
+                    new PointsMaterial({
                         size: scale.x || 0.05,
                         color: perPoint ? 0xffffff : color,
                         vertexColors: !!perPoint,
@@ -265,20 +282,20 @@ export class MarkerLayer {
                         opacity: alpha,
                     }),
                 )
-                const group = new THREE.Group()
+                const group = new Group()
                 group.add(cloud)
                 return group
             }
             case MARKER_TYPE.TEXT:
-                return new THREE.Group()
+                return new Group()
             case MARKER_TYPE.TRIANGLES: {
                 const list = pointsOf(marker)
-                const geometry = new THREE.BufferGeometry().setFromPoints(list)
+                const geometry = new BufferGeometry().setFromPoints(list)
                 const perPoint = colorsOf(marker, list.length)
                 if (perPoint) {
                     geometry.setAttribute(
                         "color",
-                        new THREE.Float32BufferAttribute(
+                        new Float32BufferAttribute(
                             perPoint.flatMap((color) => [color.r, color.g, color.b]),
                             3,
                         ),
@@ -287,9 +304,9 @@ export class MarkerLayer {
                 geometry.computeVertexNormals()
                 const paint = material(marker.color)
                 paint.vertexColors = !!perPoint
-                const mesh = new THREE.Mesh(geometry, paint)
+                const mesh = new Mesh(geometry, paint)
                 mesh.scale.set(scale.x || 1, scale.y || 1, scale.z || 1)
-                const group = new THREE.Group()
+                const group = new Group()
                 group.add(mesh)
                 return group
             }
@@ -306,7 +323,7 @@ export class MarkerLayer {
         this.#kept.delete(key)
         kept.object.traverse((child) => {
             // a shared unit geometry is detached so disposeTree leaves it alone
-            const holder = child as { geometry?: THREE.BufferGeometry | null }
+            const holder = child as { geometry?: BufferGeometry | null }
             if (holder.geometry && shared.has(holder.geometry)) {
                 holder.geometry = null
             }
@@ -325,7 +342,7 @@ export class MarkerLayer {
     update(frame: FrameInfo) {
         const missing: Set<string> = new Set()
         this.#labels.begin()
-        const scratch = new THREE.Vector3()
+        const scratch = new Vector3()
         for (const [key, kept] of this.#kept) {
             if (frame.dataNow > kept.expiresAt) {
                 this.#remove(key)

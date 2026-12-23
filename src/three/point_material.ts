@@ -3,12 +3,22 @@
 // "square" is flat, "voxel" snaps the point to a world grid and ray-casts a lit cube inside the sprite, "splat" is a
 // soft blended gaussian fading into the background with distance. Coloring (gradient by height / intensity / range,
 // or solid) happens on the GPU, so restyling costs nothing.
-import * as THREE from "three"
+import {
+    Color,
+    CustomBlending,
+    NoColorSpace,
+    NormalBlending,
+    OneFactor,
+    OneMinusSrcAlphaFactor,
+    ShaderMaterial,
+    Vector2,
+    Vector3,
+} from "three"
 import { gradientTexture } from "./gradients.ts"
 import { DEFAULT_PERIOD, isPalette } from "../colormaps.ts"
 
 /** What glow splats fade into: the page behind the canvas (Viewer.setTheme keeps it on --dimos-desktop--view--bg). */
-export const splatBackground = new THREE.Color().setRGB(0, 0, 0, THREE.NoColorSpace)
+export const splatBackground = new Color().setRGB(0, 0, 0, NoColorSpace)
 
 /** The point styles; each is a shader path selected by `uStyle` (plus a define when its shading differs). */
 export const POINT_STYLES = {
@@ -71,7 +81,7 @@ export const DEFAULT_LOOK: Required<Omit<PointLook, "period">> = {
 }
 
 const COLOR: Record<ColorMode, number> = { height: 0, intensity: 1, range: 2, solid: 3, glass: 0 }
-const VIEW_LIGHT = new THREE.Vector3(2, 4, 3).normalize()
+const VIEW_LIGHT = new Vector3(2, 4, 3).normalize()
 
 const vertexShader = /* glsl */ `
 uniform float uSize;
@@ -253,8 +263,8 @@ export const focusDistance = { value: 10 }
 /**
  * @param pixelsPerMeter the viewer's (Viewer.pixelsPerMeter), shared so sprites size in meters
  */
-export function makePointMaterial(pixelsPerMeter: { value: number }): THREE.ShaderMaterial {
-    const material = new THREE.ShaderMaterial({
+export function makePointMaterial(pixelsPerMeter: { value: number }): ShaderMaterial {
+    const material = new ShaderMaterial({
         vertexShader,
         fragmentShader,
         uniforms: {
@@ -265,21 +275,21 @@ export function makePointMaterial(pixelsPerMeter: { value: number }): THREE.Shad
             uStyle: { value: 0 },
             uColorMode: { value: 0 },
             uAxis: { value: 2 },
-            uRange: { value: new THREE.Vector2(0, 2) },
+            uRange: { value: new Vector2(0, 2) },
             uPeriod: { value: 0 },
-            uSolid: { value: new THREE.Color().setRGB(1, 1, 1, THREE.NoColorSpace) },
-            uSensor: { value: new THREE.Vector3() },
+            uSolid: { value: new Color().setRGB(1, 1, 1, NoColorSpace) },
+            uSensor: { value: new Vector3() },
             uNow: { value: 0 },
             uWindow: { value: -1 },
             uOpacity: { value: 1 },
             uGradient: { value: gradientTexture("memworld") },
-            uLightWorld: { value: new THREE.Vector3() },
+            uLightWorld: { value: new Vector3() },
             uKeep: { value: 1 },
-            uFog: { value: new THREE.Vector2(10, 40) },
+            uFog: { value: new Vector2(10, 40) },
             uBackground: { value: splatBackground },
             uCubeShade: { value: 0 },
-            uClipMin: { value: new THREE.Vector3(-1e9, -1e9, -1e9) },
-            uClipMax: { value: new THREE.Vector3(1e9, 1e9, 1e9) },
+            uClipMin: { value: new Vector3(-1e9, -1e9, -1e9) },
+            uClipMax: { value: new Vector3(1e9, 1e9, 1e9) },
         },
         defines: {},
     })
@@ -295,7 +305,7 @@ export function makePointMaterial(pixelsPerMeter: { value: number }): THREE.Shad
 /**
  * Pushes a look into the material's uniforms; `range` is the resolved [min, max] when the look's is auto.
  */
-export function applyLook(material: THREE.ShaderMaterial, partial: PointLook, range: [number, number]) {
+export function applyLook(material: ShaderMaterial, partial: PointLook, range: [number, number]) {
     const look = { ...DEFAULT_LOOK, ...partial }
     const uniforms = material.uniforms
     // glass is a look of its own: height colors on cubes shaded as glass, whatever the page's style and shading
@@ -333,7 +343,7 @@ export function applyLook(material: THREE.ShaderMaterial, partial: PointLook, ra
     uniforms.uColorMode.value = COLOR[look.colorMode] ?? 0
     uniforms.uAxis.value = look.axis
     uniforms.uRange.value.set(look.rangeMin ?? range[0], look.rangeMax ?? range[1])
-    uniforms.uSolid.value.setStyle(look.solid, THREE.NoColorSpace)
+    uniforms.uSolid.value.setStyle(look.solid, NoColorSpace)
     uniforms.uOpacity.value = look.opacity
     uniforms.uGradient.value = gradientTexture(look.gradient)
     uniforms.uPeriod.value = (look.colorMode === "height" || glassy) && isPalette(look.gradient)
@@ -344,9 +354,9 @@ export function applyLook(material: THREE.ShaderMaterial, partial: PointLook, ra
     const glass = look.style === "voxel" && look.cubeShade === "glass"
     material.transparent = splat || glass || look.opacity < 1
     material.depthWrite = !splat && !glass && look.opacity >= 1
-    material.blending = splat ? THREE.CustomBlending : THREE.NormalBlending
-    material.blendSrc = THREE.OneFactor
-    material.blendDst = THREE.OneMinusSrcAlphaFactor
+    material.blending = splat ? CustomBlending : NormalBlending
+    material.blendSrc = OneFactor
+    material.blendDst = OneMinusSrcAlphaFactor
 }
 
 /**
@@ -354,7 +364,7 @@ export function applyLook(material: THREE.ShaderMaterial, partial: PointLook, ra
  * on that side. `min` / `max` are [x, y, z] with nulls allowed.
  */
 export function setClipBox(
-    material: THREE.ShaderMaterial,
+    material: ShaderMaterial,
     min: (number | null)[] | null = null,
     max: (number | null)[] | null = null,
 ) {

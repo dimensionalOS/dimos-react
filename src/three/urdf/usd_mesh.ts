@@ -1,5 +1,18 @@
 // A USD layer's Meshes and gprims as one geometry, each corner in the colour it draws in, a group per material (meshLooks).
-import * as THREE from "three"
+import {
+    BoxGeometry,
+    BufferAttribute,
+    BufferGeometry,
+    CapsuleGeometry,
+    ConeGeometry,
+    CylinderGeometry,
+    Float32BufferAttribute,
+    Matrix3,
+    Matrix4,
+    PlaneGeometry,
+    SphereGeometry,
+    Vector3,
+} from "three"
 import type { DescriptionGeometry, DescriptionTexture } from "./description.ts"
 import {
     colorPrimvar,
@@ -78,12 +91,12 @@ export function resolveAgainst(layer: string, path: string): string {
 }
 
 /** The materials of a mesh layer's geometry, one per group (usdMeshGeometry), or none for any other geometry. */
-export function meshLooks(geometry: THREE.BufferGeometry): MeshLook[] {
+export function meshLooks(geometry: BufferGeometry): MeshLook[] {
     return (geometry.userData.looks as MeshLook[] | undefined) ?? []
 }
 
 /** Every image a mesh layer's materials name, once each, as paths resolved against the layer's own. */
-export function meshTextures(geometry: THREE.BufferGeometry): string[] {
+export function meshTextures(geometry: BufferGeometry): string[] {
     const files = meshLooks(geometry).flatMap((look) =>
         Object.values(look.textures ?? {}).map((texture) => texture?.file)
     )
@@ -91,13 +104,13 @@ export function meshTextures(geometry: THREE.BufferGeometry): string[] {
 }
 
 /** The prim's transform down from (not including) `top`, as USD composes it, a reset stack honoured. */
-function matrixOf(prim: Prim, top?: Prim): THREE.Matrix4 {
+function matrixOf(prim: Prim, top?: Prim): Matrix4 {
     const chain: Prim[] = []
     for (let at: Prim | undefined = prim; at && at !== top; at = at.parent) chain.unshift(at)
     return chain.reduce((placed, at) => {
         const { matrix, resets } = localMatrix(at)
         return resets ? matrix : placed.multiply(matrix)
-    }, new THREE.Matrix4())
+    }, new Matrix4())
 }
 
 /** A mesh's look, its images resolved against the layer. */
@@ -156,15 +169,15 @@ class Builder {
         return part
     }
 
-    finish(): THREE.BufferGeometry {
+    finish(): BufferGeometry {
         const all = [...this.parts.values()]
         const joined = (field: "positions" | "normals" | "uvs" | "colors" | "alphas") =>
             all.flatMap((part) => part[field])
         const positions = joined("positions")
         if (!positions.length) throw new Error("no meshes in the layer")
-        const geometry = new THREE.BufferGeometry()
-        geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3))
-        geometry.setAttribute("normal", new THREE.Float32BufferAttribute(joined("normals"), 3))
+        const geometry = new BufferGeometry()
+        geometry.setAttribute("position", new Float32BufferAttribute(positions, 3))
+        geometry.setAttribute("normal", new Float32BufferAttribute(joined("normals"), 3))
         if (this.anyAlpha) {
             const rgb = joined("colors")
             const alpha = joined("alphas")
@@ -172,11 +185,11 @@ class Builder {
             for (let index = 0; index < alpha.length; index++) {
                 rgba.set([rgb[index * 3], rgb[index * 3 + 1], rgb[index * 3 + 2], alpha[index]], index * 4)
             }
-            geometry.setAttribute("color", new THREE.BufferAttribute(rgba, 4))
+            geometry.setAttribute("color", new BufferAttribute(rgba, 4))
         } else {
-            geometry.setAttribute("color", new THREE.Float32BufferAttribute(joined("colors"), 3))
+            geometry.setAttribute("color", new Float32BufferAttribute(joined("colors"), 3))
         }
-        if (this.anyUvs) geometry.setAttribute("uv", new THREE.Float32BufferAttribute(joined("uvs"), 2))
+        if (this.anyUvs) geometry.setAttribute("uv", new Float32BufferAttribute(joined("uvs"), 2))
         let start = 0
         for (const [index, part] of all.entries()) {
             geometry.addGroup(start, part.positions.length / 3, index)
@@ -187,12 +200,12 @@ class Builder {
     }
 
     /** A Mesh prim's faces, placed by `matrix`, each face in its GeomSubset's material or else the mesh's. */
-    addMesh(prim: Prim, matrix: THREE.Matrix4, layer: string): void {
+    addMesh(prim: Prim, matrix: Matrix4, layer: string): void {
         const points = numbersOf(prim, "points")
         const counts = numbersOf(prim, "faceVertexCounts")
         const indices = numbersOf(prim, "faceVertexIndices")
         if (points.length < 9 || indices.length < 3) return
-        const turn = new THREE.Matrix3().getNormalMatrix(matrix)
+        const turn = new Matrix3().getNormalMatrix(matrix)
         // a mirroring transform turns every face inside out: the winding flips with it
         const mirrored = matrix.determinant() < 0
         const leftHanded = token(prim, "orientation") === "leftHanded" !== mirrored
@@ -238,11 +251,11 @@ class Builder {
         const smooth = normal.length === 0 &&
             !["none", "bilinear"].includes(token(prim, "subdivisionScheme") || "catmullClark")
         const pointNormals = smooth ? smoothNormals(points, counts, indices, leftHanded) : null
-        const point = new THREE.Vector3()
-        const direction = new THREE.Vector3()
-        const a = new THREE.Vector3()
-        const b = new THREE.Vector3()
-        const c = new THREE.Vector3()
+        const point = new Vector3()
+        const direction = new Vector3()
+        const a = new Vector3()
+        const b = new Vector3()
+        const c = new Vector3()
         const at = (valueIndices: Numbers, by: string, vertex: number, running: number, face: number) => {
             const index = by === "faceVarying" ? running : by === "uniform" ? face : by === "constant" ? 0 : vertex
             return valueIndices.length ? valueIndices[index] : index
@@ -302,7 +315,7 @@ class Builder {
     }
 
     /** A Cube, Sphere, Cylinder, Capsule, Cone or Plane in a mesh layer, tessellated and placed by `matrix`. */
-    addGprim(prim: Prim, matrix: THREE.Matrix4, layer: string): void {
+    addGprim(prim: Prim, matrix: Matrix4, layer: string): void {
         const shape = gprimGeometry(prim)
         if (!shape) return
         const geometry = shape.toNonIndexed()
@@ -329,10 +342,10 @@ class Builder {
 /** Area-weighted normals at each point, for a mesh smooth across its shared points: each face's normal, summed. */
 function smoothNormals(points: Numbers, counts: Numbers, indices: Numbers, leftHanded: boolean): Float32Array {
     const out = new Float32Array(points.length)
-    const a = new THREE.Vector3()
-    const b = new THREE.Vector3()
-    const c = new THREE.Vector3()
-    const face = new THREE.Vector3()
+    const a = new Vector3()
+    const b = new Vector3()
+    const c = new Vector3()
+    const face = new Vector3()
     for (let at = 0, start = 0; at < counts.length; at++) {
         // the whole polygon's area normal, its fan's triangles summed, so a quad counts once at each of its corners
         face.set(0, 0, 0)
@@ -361,27 +374,27 @@ function smoothNormals(points: Numbers, counts: Numbers, indices: Numbers, leftH
 }
 
 /** A gprim as three geometry in its own frame, at UsdGeom's schema sizes where it leaves them unsaid. */
-function gprimGeometry(prim: Prim): THREE.BufferGeometry | null {
+function gprimGeometry(prim: Prim): BufferGeometry | null {
     const value = (name: string, fallback: number) => numbersOf(prim, name)[0] ?? fallback
     const axis = token(prim, "axis") || "Z"
     // three builds round shapes along y; USD's run along their axis
-    const alongAxis = (geometry: THREE.BufferGeometry) =>
+    const alongAxis = (geometry: BufferGeometry) =>
         axis === "X" ? geometry.rotateZ(-Math.PI / 2) : axis === "Z" ? geometry.rotateX(Math.PI / 2) : geometry
     switch (prim.type) {
         case "Cube": {
             const size = value("size", 2)
-            return new THREE.BoxGeometry(size, size, size)
+            return new BoxGeometry(size, size, size)
         }
         case "Sphere":
-            return new THREE.SphereGeometry(value("radius", 1), 24, 16)
+            return new SphereGeometry(value("radius", 1), 24, 16)
         case "Cylinder":
-            return alongAxis(new THREE.CylinderGeometry(value("radius", 1), value("radius", 1), value("height", 2), 24))
+            return alongAxis(new CylinderGeometry(value("radius", 1), value("radius", 1), value("height", 2), 24))
         case "Capsule":
-            return alongAxis(new THREE.CapsuleGeometry(value("radius", 0.5), value("height", 1), 8, 24))
+            return alongAxis(new CapsuleGeometry(value("radius", 0.5), value("height", 1), 8, 24))
         case "Cone":
-            return alongAxis(new THREE.ConeGeometry(value("radius", 1), value("height", 2), 24))
+            return alongAxis(new ConeGeometry(value("radius", 1), value("height", 2), 24))
         case "Plane": {
-            const plane = new THREE.PlaneGeometry(value("width", 2), value("length", 2))
+            const plane = new PlaneGeometry(value("width", 2), value("length", 2))
             return axis === "X" ? plane.rotateY(Math.PI / 2) : axis === "Y" ? plane.rotateX(-Math.PI / 2) : plane
         }
     }
@@ -391,7 +404,7 @@ function gprimGeometry(prim: Prim): THREE.BufferGeometry | null {
 const GPRIMS = new Set(["Cube", "Sphere", "Cylinder", "Capsule", "Cone", "Plane"])
 
 /** Every drawn Mesh and gprim under `roots` as one non-indexed geometry, a group per material, images resolved against `layer`. */
-export function usdMeshGeometry(roots: Prim[], layer = ""): THREE.BufferGeometry {
+export function usdMeshGeometry(roots: Prim[], layer = ""): BufferGeometry {
     composePrims(roots)
     describeMaterials(roots)
     const builder = new Builder()
@@ -406,9 +419,9 @@ export function usdMeshGeometry(roots: Prim[], layer = ""): THREE.BufferGeometry
 }
 
 /** A Mesh prim authored in the description's own layer, built in its own frame with its materials and subsets'; null if faceless. */
-export function inlineMeshGeometry(prim: Prim): THREE.BufferGeometry | null {
+export function inlineMeshGeometry(prim: Prim): BufferGeometry | null {
     const builder = new Builder()
-    builder.addMesh(prim, new THREE.Matrix4(), "")
+    builder.addMesh(prim, new Matrix4(), "")
     try {
         const geometry = builder.finish()
         geometry.userData.shared = true

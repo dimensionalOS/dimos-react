@@ -1,7 +1,18 @@
 // Small stand-in models of a robot at its pose: a dog on four legs, a humanoid, a wheeled base, a quad-rotor drone,
 // or a plain arrow. Real-world sized, +x forward (REP-103), base_link at the body's center (ground robots stand on
 // z = -height). Colors come from the theme (--dimos-desktop--primary--fg--accent body, --dimos-desktop--primary--fg--muted joints, --dimos-desktop--primary--fg--warn nose) unless given.
-import * as THREE from "three"
+import {
+    BoxGeometry,
+    Color,
+    ConeGeometry,
+    CylinderGeometry,
+    Group,
+    Mesh,
+    MeshLambertMaterial,
+    SphereGeometry,
+    SRGBColorSpace,
+} from "three"
+import type { Object3D } from "three"
 import { themeColors } from "../theme/theme.ts"
 
 export const ROBOT_KINDS = ["dog", "humanoid", "wheeled", "drone", "arrow"]
@@ -14,15 +25,15 @@ export interface RobotModelColors {
 }
 
 interface Palette {
-    body: THREE.Color
-    dark: THREE.Color
-    nose: THREE.Color
+    body: Color
+    dark: Color
+    nose: Color
 }
 
 type Vec3 = [number, number, number]
 
 /** A CSS color (or a token like "var(--dimos-desktop--primary--fg--accent)") as a THREE.Color; `fallback` when it can't be resolved. */
-export function cssColor(value: string | null | undefined, fallback = "#888888"): THREE.Color {
+export function cssColor(value: string | null | undefined, fallback = "#888888"): Color {
     let text = value
     // var(--a, <fallback>): --a's value, else the fallback (itself possibly another var(...))
     while (typeof text === "string" && text.startsWith("var(") && typeof document !== "undefined") {
@@ -32,7 +43,7 @@ export function cssColor(value: string | null | undefined, fallback = "#888888")
         text = getComputedStyle(document.body ?? document.documentElement).getPropertyValue(name).trim() ||
             (comma < 0 ? "" : inner.slice(comma + 1).trim())
     }
-    const color = new THREE.Color()
+    const color = new Color()
     try {
         // color-mix() and friends aren't parseable by three; a 1px canvas resolves any CSS color
         if (text && /^[a-z-]+\(/i.test(text) && !/^(rgb|hsl)a?\(/i.test(text) && typeof document !== "undefined") {
@@ -43,7 +54,7 @@ export function cssColor(value: string | null | undefined, fallback = "#888888")
             context.fillStyle = text
             context.fillRect(0, 0, 1, 1)
             const [r, g, b] = context.getImageData(0, 0, 1, 1).data
-            return color.setRGB(r / 255, g / 255, b / 255, THREE.SRGBColorSpace)
+            return color.setRGB(r / 255, g / 255, b / 255, SRGBColorSpace)
         }
         color.setStyle(text || fallback)
     } catch {
@@ -61,18 +72,18 @@ function palette(colors: RobotModelColors = {}): Palette {
     }
 }
 
-function material(color: THREE.Color, opacity = 0.85) {
-    return new THREE.MeshLambertMaterial({ color, transparent: opacity < 1, opacity, depthWrite: opacity >= 1 })
+function material(color: Color, opacity = 0.85) {
+    return new MeshLambertMaterial({ color, transparent: opacity < 1, opacity, depthWrite: opacity >= 1 })
 }
 
-function box(x: number, y: number, z: number, at: Vec3, color: THREE.Color) {
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(x, y, z), material(color))
+function box(x: number, y: number, z: number, at: Vec3, color: Color) {
+    const mesh = new Mesh(new BoxGeometry(x, y, z), material(color))
     mesh.position.set(...at)
     return mesh
 }
 
-function cylinder(radius: number, length: number, at: Vec3, axis: "x" | "y" | "z", color: THREE.Color) {
-    const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, length, 20), material(color))
+function cylinder(radius: number, length: number, at: Vec3, axis: "x" | "y" | "z", color: Color) {
+    const mesh = new Mesh(new CylinderGeometry(radius, radius, length, 20), material(color))
     mesh.position.set(...at)
     if (axis === "x") {
         mesh.rotation.z = Math.PI / 2
@@ -82,16 +93,16 @@ function cylinder(radius: number, length: number, at: Vec3, axis: "x" | "y" | "z
     return mesh
 }
 
-function heading(at: Vec3, size: number, color: THREE.Color) {
-    const cone = new THREE.Mesh(new THREE.ConeGeometry(size * 0.5, size, 16), material(color, 0.95))
+function heading(at: Vec3, size: number, color: Color) {
+    const cone = new Mesh(new ConeGeometry(size * 0.5, size, 16), material(color, 0.95))
     cone.rotation.z = -Math.PI / 2
     cone.position.set(...at)
     return cone
 }
 
-const MAKERS: Record<string, (p: Palette) => THREE.Group> = {
+const MAKERS: Record<string, (p: Palette) => Group> = {
     dog(p) {
-        const group = new THREE.Group()
+        const group = new Group()
         group.add(box(0.6, 0.26, 0.14, [0, 0, 0], p.body))
         group.add(box(0.14, 0.18, 0.12, [0.33, 0, 0.04], p.dark))
         for (const x of [0.22, -0.22]) {
@@ -103,9 +114,9 @@ const MAKERS: Record<string, (p: Palette) => THREE.Group> = {
         return group
     },
     humanoid(p) {
-        const group = new THREE.Group()
+        const group = new Group()
         group.add(box(0.18, 0.34, 0.4, [0, 0, 0.25], p.body))
-        const head = new THREE.Mesh(new THREE.SphereGeometry(0.1, 20, 14), material(p.dark))
+        const head = new Mesh(new SphereGeometry(0.1, 20, 14), material(p.dark))
         head.position.set(0, 0, 0.56)
         group.add(head)
         for (const y of [0.1, -0.1]) {
@@ -118,7 +129,7 @@ const MAKERS: Record<string, (p: Palette) => THREE.Group> = {
         return group
     },
     wheeled(p) {
-        const group = new THREE.Group()
+        const group = new Group()
         group.add(box(0.55, 0.45, 0.18, [0, 0, 0], p.body))
         for (const x of [0.17, -0.17]) {
             for (const y of [0.25, -0.25]) {
@@ -129,7 +140,7 @@ const MAKERS: Record<string, (p: Palette) => THREE.Group> = {
         return group
     },
     drone(p) {
-        const group = new THREE.Group()
+        const group = new Group()
         group.add(box(0.16, 0.16, 0.07, [0, 0, 0], p.body))
         for (const angle of [45, 135, 225, 315]) {
             const radians = (angle * Math.PI) / 180
@@ -145,7 +156,7 @@ const MAKERS: Record<string, (p: Palette) => THREE.Group> = {
         return group
     },
     arrow(p) {
-        const group = new THREE.Group()
+        const group = new Group()
         group.add(cylinder(0.025, 0.4, [0.2, 0, 0], "x", p.body))
         group.add(heading([0.45, 0, 0], 0.12, p.nose))
         return group
@@ -156,7 +167,7 @@ const MAKERS: Record<string, (p: Palette) => THREE.Group> = {
  * A stand-in model of `kind` (ROBOT_KINDS), or null for an unknown kind.
  * @param colors CSS colors or tokens
  */
-export function robotModel(kind: string, colors?: RobotModelColors): THREE.Group | null {
+export function robotModel(kind: string, colors?: RobotModelColors): Group | null {
     const make = MAKERS[kind]
     if (!make) {
         return null
@@ -169,9 +180,9 @@ export function robotModel(kind: string, colors?: RobotModelColors): THREE.Group
 }
 
 /** Disposes a model's geometries and materials (and removes it from its parent). */
-export function disposeTree(object: THREE.Object3D) {
+export function disposeTree(object: Object3D) {
     object.traverse((child) => {
-        const { geometry, material } = child as Partial<THREE.Mesh>
+        const { geometry, material } = child as Partial<Mesh>
         geometry?.dispose()
         if (Array.isArray(material)) {
             material.forEach((item) => item.dispose())

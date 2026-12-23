@@ -1,7 +1,7 @@
 // Inverse kinematics for the ghost arm while the gizmo is dragged: damped least squares on the planning group's chain
 // (a numeric Jacobian of the forward kinematics), within the joint limits. It only shows where the arm could go and
 // whether the pose looks reachable; the plan itself is the ManipulationModule's (collision-checked).
-import * as THREE from "three"
+import { Matrix4, Quaternion, Vector3 } from "three"
 import type { JointPositions, Kinematics } from "./description.ts"
 
 export interface IkResult {
@@ -20,18 +20,18 @@ const ANGLE_TOLERANCE = 0.03
 const ANGLE_WEIGHT = 0.3
 
 /** The 6-vector from the tip's pose to the target: position (m) and rotation vector (rad, weighted). */
-function errorVector(tip: THREE.Matrix4, target: THREE.Matrix4): number[] {
-    const tipPosition = new THREE.Vector3().setFromMatrixPosition(tip)
-    const targetPosition = new THREE.Vector3().setFromMatrixPosition(target)
-    const tipRotation = new THREE.Quaternion().setFromRotationMatrix(tip)
-    const targetRotation = new THREE.Quaternion().setFromRotationMatrix(target)
+function errorVector(tip: Matrix4, target: Matrix4): number[] {
+    const tipPosition = new Vector3().setFromMatrixPosition(tip)
+    const targetPosition = new Vector3().setFromMatrixPosition(target)
+    const tipRotation = new Quaternion().setFromRotationMatrix(tip)
+    const targetRotation = new Quaternion().setFromRotationMatrix(target)
     const delta = targetRotation.multiply(tipRotation.invert())
     if (delta.w < 0) {
         delta.set(-delta.x, -delta.y, -delta.z, -delta.w)
     }
     const angle = 2 * Math.acos(Math.min(1, delta.w))
     const sine = Math.sqrt(Math.max(0, 1 - delta.w * delta.w))
-    const axis = sine > 1e-9 ? new THREE.Vector3(delta.x / sine, delta.y / sine, delta.z / sine) : new THREE.Vector3()
+    const axis = sine > 1e-9 ? new Vector3(delta.x / sine, delta.y / sine, delta.z / sine) : new Vector3()
     const position = targetPosition.sub(tipPosition)
     return [
         position.x,
@@ -78,7 +78,7 @@ function solve(matrix: number[][], vector: number[]): number[] {
 export function solveIk(
     kinematics: Kinematics,
     tip: string,
-    target: THREE.Matrix4,
+    target: Matrix4,
     seed: JointPositions,
     movable?: Set<string>,
     positionOnly = false,
@@ -87,12 +87,12 @@ export function solveIk(
 ): IkResult {
     const chain = kinematics.chain(tip).filter((joint) => !movable || movable.has(joint.name))
     const positions: JointPositions = { ...seed }
-    const tipOf = (values: JointPositions) => kinematics.linkPoses(values).get(tip) ?? new THREE.Matrix4()
+    const tipOf = (values: JointPositions) => kinematics.linkPoses(values).get(tip) ?? new Matrix4()
     const clamp = (name: string, value: number) => {
         const limit = kinematics.joints.get(name)?.limit
         return limit ? Math.min(limit[1], Math.max(limit[0], value)) : value
     }
-    const errorOf = (pose: THREE.Matrix4) => {
+    const errorOf = (pose: Matrix4) => {
         const error = errorVector(pose, target)
         return positionOnly ? [error[0], error[1], error[2], 0, 0, 0] : error
     }

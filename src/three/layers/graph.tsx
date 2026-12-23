@@ -3,7 +3,8 @@
 // nav_msgs.LineSegments3D: a node/edge graph (pose graphs, roadmaps). dimos sends it as a Path whose poses come in
 // pairs (one edge each) with the edge weight in the first pose's orientation.w. Edges are colored by weight on a log
 // scale, nodes (each distinct endpoint) drawn as points.
-import * as THREE from "three"
+import { BufferAttribute, BufferGeometry, Color, Group, Points, SRGBColorSpace } from "three"
+import type { ShaderMaterial } from "three"
 import { useStore } from "../store.ts"
 import { FatLines } from "../lines.ts"
 import { sampleGradient } from "../gradients.ts"
@@ -36,10 +37,10 @@ interface GraphPath {
 }
 
 export class GraphLayer {
-    root = new THREE.Group()
+    root = new Group()
     #edges: FatLines
-    #nodes: THREE.Points<THREE.BufferGeometry, THREE.ShaderMaterial>
-    #nodeMaterial: THREE.ShaderMaterial
+    #nodes: Points<BufferGeometry, ShaderMaterial>
+    #nodeMaterial: ShaderMaterial
     #stop: () => void = () => {}
     #unsubscribe: () => void
     #frame: string | null = null
@@ -52,7 +53,7 @@ export class GraphLayer {
         this.settings = settings
         this.#edges = new FatLines(context.viewer.resolution, { width: settings.get().width, vertexColors: true })
         this.#nodeMaterial = makePointMaterial(context.viewer.pixelsPerMeter)
-        this.#nodes = new THREE.Points(new THREE.BufferGeometry(), this.#nodeMaterial)
+        this.#nodes = new Points(new BufferGeometry(), this.#nodeMaterial)
         this.#nodes.frustumCulled = false
         this.root.add(this.#edges.object, this.#nodes)
         this.#unsubscribe = settings.subscribe(() => this.#restyle())
@@ -104,12 +105,12 @@ export class GraphLayer {
         const gradient = this.settings.get().gradient
         this.#edges.clear()
         const nodes = new Map<string, [number, number, number]>()
-        const color = new THREE.Color()
+        const color = new Color()
         for (let index = 0; index < edgeCount; index++) {
             const a = poses[index * 2].pose.position,
                 b = poses[index * 2 + 1].pose.position
             const [r, g, bl] = sampleGradient(gradient, (logs[index] - low) / (high - low))
-            color.setRGB(r / 255, g / 255, bl / 255, THREE.SRGBColorSpace)
+            color.setRGB(r / 255, g / 255, bl / 255, SRGBColorSpace)
             this.#edges.push(a.x, a.y, a.z, b.x, b.y, b.z, color)
             for (const point of [a, b]) {
                 nodes.set(`${point.x.toFixed(3)},${point.y.toFixed(3)},${point.z.toFixed(3)}`, [
@@ -127,10 +128,10 @@ export class GraphLayer {
             positions[at++] = y
             positions[at++] = z
         }
-        const geometry = new THREE.BufferGeometry()
-        geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3))
-        geometry.setAttribute("aTime", new THREE.BufferAttribute(new Float32Array(nodes.size), 1))
-        geometry.setAttribute("aIntensity", new THREE.BufferAttribute(new Float32Array(nodes.size), 1))
+        const geometry = new BufferGeometry()
+        geometry.setAttribute("position", new BufferAttribute(positions, 3))
+        geometry.setAttribute("aTime", new BufferAttribute(new Float32Array(nodes.size), 1))
+        geometry.setAttribute("aIntensity", new BufferAttribute(new Float32Array(nodes.size), 1))
         this.#nodes.geometry.dispose()
         this.#nodes.geometry = geometry
         this.context.setStatus({ info: `${nodes.size} nodes · ${edgeCount} edges · ${this.#frame || "no frame"}` })

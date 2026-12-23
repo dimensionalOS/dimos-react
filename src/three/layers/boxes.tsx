@@ -2,7 +2,7 @@
 /** @jsxImportSource react */
 // vision_msgs.Detection3DArray / Detection3D / BoundingBox3DArray: wireframe boxes with a "class score" label, colored
 // per class so the same kind of object keeps its color.
-import * as THREE from "three"
+import { BoxGeometry, Group, Matrix4, Mesh, MeshBasicMaterial, Vector3 } from "three"
 import { type Store, useStore } from "../store.ts"
 import { FatLines, pushBox } from "../lines.ts"
 import { LabelPool } from "../labels.ts"
@@ -91,10 +91,10 @@ export function boxesOf(type: string, message: Detection3DMessages): DetectedBox
     })
 }
 
-type FillMesh = THREE.Mesh<THREE.BoxGeometry, THREE.MeshBasicMaterial>
+type FillMesh = Mesh<BoxGeometry, MeshBasicMaterial>
 
 export class BoxLayer {
-    root = new THREE.Group()
+    root = new Group()
     #lines: FatLines
     #labels = new LabelPool()
     #stop: () => void = () => {}
@@ -103,7 +103,7 @@ export class BoxLayer {
     /** props data: `[{ center, size, yaw, frame, label, color, fill }]`, each placed through TF every frame */
     #data: BoxData[] | null = null
     #placed = ""
-    #fills = new THREE.Group()
+    #fills = new Group()
     settings: Store<BoxSettings>
     context: LayerContext
 
@@ -132,8 +132,8 @@ export class BoxLayer {
                 const boxes = boxesOf(topic.type, message)
                 this.#lines.clear()
                 this.#labels.begin()
-                const matrix = new THREE.Matrix4()
-                const top = new THREE.Vector3()
+                const matrix = new Matrix4()
+                const top = new Vector3()
                 for (const box of boxes) {
                     const color = colorFor(box.className)
                     poseMatrix(box.pose, matrix)
@@ -164,9 +164,9 @@ export class BoxLayer {
     }
 
     #drawData(data: BoxData[], fixedFrame: string) {
-        const placed: { box: BoxData; matrix: THREE.Matrix4 }[] = []
+        const placed: { box: BoxData; matrix: Matrix4 }[] = []
         for (const box of data) {
-            const local = new THREE.Matrix4().makeRotationZ(box.yaw ?? 0).setPosition(...(box.center ?? [0, 0, 0]))
+            const local = new Matrix4().makeRotationZ(box.yaw ?? 0).setPosition(...(box.center ?? [0, 0, 0]))
             if (box.frame && box.frame !== fixedFrame) {
                 const transform = this.context.tf.lookup(box.frame, fixedFrame)
                 if (!transform) {
@@ -193,15 +193,15 @@ export class BoxLayer {
             child.material.dispose()
             child.removeFromParent()
         }
-        const top = new THREE.Vector3()
+        const top = new Vector3()
         for (const { box, matrix } of placed) {
             const [sx, sy, sz] = box.size ?? [0.1, 0.1, 0.1]
             const color = cssColor(box.color ?? "var(--dimos-desktop--primary--fg--warn)")
             pushBox(this.#lines, matrix, { x: sx, y: sy, z: sz }, color)
             if (box.fill) {
-                const fill = new THREE.Mesh(
-                    new THREE.BoxGeometry(sx, sy, sz),
-                    new THREE.MeshBasicMaterial({ color, transparent: true, opacity: box.fill, depthWrite: false }),
+                const fill = new Mesh(
+                    new BoxGeometry(sx, sy, sz),
+                    new MeshBasicMaterial({ color, transparent: true, opacity: box.fill, depthWrite: false }),
                 )
                 fill.matrixAutoUpdate = false
                 fill.matrix.copy(matrix)

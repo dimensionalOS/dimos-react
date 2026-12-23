@@ -1,10 +1,11 @@
 // Text in the 3D scene as HTML labels (crisp at any zoom, no font atlas), pooled so a message that relabels
 // everything every frame reuses the same elements. Styled by .dr-scene-label (styles/scene.js).
-import * as THREE from "three"
+import { Group } from "three"
+import type { Vector3 } from "three"
 import { CSS2DObject } from "three/examples/jsm/renderers/CSS2DRenderer.js"
 
 export class LabelPool {
-    group = new THREE.Group()
+    group = new Group()
     #labels: CSS2DObject[] = []
     #used = 0
     className: string
@@ -21,7 +22,7 @@ export class LabelPool {
     /**
      * @param color any CSS color (a token like "var(--dimos-desktop--primary--fg--warn)" works)
      */
-    place(text: string, position: THREE.Vector3, color?: string): CSS2DObject {
+    place(text: string, position: Vector3, color?: string): CSS2DObject {
         let label = this.#labels[this.#used]
         if (!label) {
             const element = document.createElement("div")

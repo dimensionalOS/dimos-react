@@ -1,18 +1,18 @@
-import * as THREE from "three"
+import type { Mesh, Object3D, WebGLRenderer, WebGLRenderTarget } from "three"
 import { GTAOPass } from "three/examples/jsm/postprocessing/GTAOPass.js"
 
 /** GTAOPass hides lines from its normal pass but not LineSegments2, a Mesh with no normals: its NaN normals made occlusion 0, a black patch. */
 export class AmbientOcclusionPass extends GTAOPass {
     override render(
-        renderer: THREE.WebGLRenderer,
-        writeBuffer: THREE.WebGLRenderTarget,
-        readBuffer: THREE.WebGLRenderTarget,
+        renderer: WebGLRenderer,
+        writeBuffer: WebGLRenderTarget,
+        readBuffer: WebGLRenderTarget,
         deltaTime: number,
         maskActive: boolean,
     ) {
-        const hidden: THREE.Object3D[] = []
+        const hidden: Object3D[] = []
         this.scene.traverseVisible((object) => {
-            if ((object as THREE.Mesh).isMesh && !(object as THREE.Mesh).geometry?.getAttribute("normal")) {
+            if ((object as Mesh).isMesh && !(object as Mesh).geometry?.getAttribute("normal")) {
                 hidden.push(object)
             }
         })

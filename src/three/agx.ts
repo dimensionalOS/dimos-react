@@ -1,5 +1,6 @@
 // Blender 5.1's AgX exactly (its AgX Base sRGB LUT, tetrahedral as OCIO, as dimos's sim2/mujoco/look.py), as a pass.
-import * as THREE from "three"
+import { Data3DTexture, FloatType, Matrix3, NearestFilter, RGBAFormat, ShaderMaterial, Vector2 } from "three"
+import type { WebGLRenderer, WebGLRenderTarget } from "three"
 import { FullScreenQuad, Pass } from "three/examples/jsm/postprocessing/Pass.js"
 import { AGX_LOG2_RANGE, AGX_LUT_DEFLATED, AGX_REC709_TO_EGAMUT } from "./agx_lut.ts"
 
@@ -114,9 +115,9 @@ const fragment = (size: number) => /* glsl */ `
 
 /** The last pass of a composer: the linear frame, times `exposure`, through Blender's AgX to display sRGB. */
 export class AgxPass extends Pass {
-    readonly material: THREE.ShaderMaterial
+    readonly material: ShaderMaterial
     readonly #quad: FullScreenQuad
-    readonly #texture: THREE.Data3DTexture
+    readonly #texture: Data3DTexture
 
     constructor(lut: Float32Array) {
         super()
@@ -127,20 +128,20 @@ export class AgxPass extends Pass {
             rgba[index * 4 + 3] = 1
         }
         // x is blue, y green, z red: the LUT's own order, blue fastest
-        this.#texture = new THREE.Data3DTexture(rgba, size, size, size)
-        this.#texture.format = THREE.RGBAFormat
-        this.#texture.type = THREE.FloatType
-        this.#texture.minFilter = this.#texture.magFilter = THREE.NearestFilter
+        this.#texture = new Data3DTexture(rgba, size, size, size)
+        this.#texture.format = RGBAFormat
+        this.#texture.type = FloatType
+        this.#texture.minFilter = this.#texture.magFilter = NearestFilter
         this.#texture.unpackAlignment = 1
         this.#texture.needsUpdate = true
         const m = AGX_REC709_TO_EGAMUT
-        this.material = new THREE.ShaderMaterial({
+        this.material = new ShaderMaterial({
             uniforms: {
                 tDiffuse: { value: null },
                 lut: { value: this.#texture },
                 exposure: { value: 1 },
-                toEgamut: { value: new THREE.Matrix3().set(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8]) },
-                range: { value: new THREE.Vector2(AGX_LOG2_RANGE[0], AGX_LOG2_RANGE[1]) },
+                toEgamut: { value: new Matrix3().set(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8]) },
+                range: { value: new Vector2(AGX_LOG2_RANGE[0], AGX_LOG2_RANGE[1]) },
             },
             vertexShader:
                 "varying vec2 vUv;\nvoid main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
@@ -156,9 +157,9 @@ export class AgxPass extends Pass {
     }
 
     override render(
-        renderer: THREE.WebGLRenderer,
-        writeBuffer: THREE.WebGLRenderTarget,
-        readBuffer: THREE.WebGLRenderTarget,
+        renderer: WebGLRenderer,
+        writeBuffer: WebGLRenderTarget,
+        readBuffer: WebGLRenderTarget,
     ): void {
         this.material.uniforms.tDiffuse.value = readBuffer.texture
         renderer.setRenderTarget(this.renderToScreen ? null : writeBuffer)

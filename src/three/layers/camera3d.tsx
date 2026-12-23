@@ -4,7 +4,21 @@
 // camera's TF frame. Intrinsics come from the matching CameraInfo topic (or a 70° guess without one). The picture is
 // the shared camera stream (CameraStreams): a live H.264 track as a video texture, a replay's frames (an ImageBitmap /
 // ImageData) drawn into a canvas texture, depth as a GPU heat map.
-import * as THREE from "three"
+import {
+    BufferGeometry,
+    CanvasTexture,
+    DoubleSide,
+    Float32BufferAttribute,
+    Group,
+    MathUtils,
+    Matrix4,
+    Mesh,
+    MeshBasicMaterial,
+    SRGBColorSpace,
+    Vector3,
+    VideoTexture,
+} from "three"
+import type { Material, Texture } from "three"
 import { type Store, useStore } from "../store.ts"
 import { headerFrameId } from "../../lcm.ts"
 import { themeColors } from "../../theme/theme.ts"
@@ -62,22 +76,22 @@ interface CameraInfoMessage {
 type CameraHandle = ReturnType<CameraStreams["acquire"]>
 
 // optical (x right, y down, z forward) → body (x forward, y left, z up)
-const OPTICAL_TO_BODY = new THREE.Matrix4().set(0, 0, 1, 0, -1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 0, 1)
+const OPTICAL_TO_BODY = new Matrix4().set(0, 0, 1, 0, -1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 0, 1)
 
 function guess(width: number, height: number): Intrinsics {
-    const fx = width / 2 / Math.tan(THREE.MathUtils.degToRad(70) / 2)
+    const fx = width / 2 / Math.tan(MathUtils.degToRad(70) / 2)
     return { width, height, fx, fy: fx, cx: width / 2, cy: height / 2 }
 }
 
 export class Camera3dLayer {
-    root = new THREE.Group()
-    #content = new THREE.Group()
-    #plane: THREE.Mesh<THREE.BufferGeometry, THREE.Material>
-    #picture: THREE.MeshBasicMaterial | null = null
+    root = new Group()
+    #content = new Group()
+    #plane: Mesh<BufferGeometry, Material>
+    #picture: MeshBasicMaterial | null = null
     #depth: DepthMaterial | null = null
     #depthSize: [number, number] = [0, 0]
     #frustum: FatLines
-    #texture: THREE.Texture | null = null
+    #texture: Texture | null = null
     /** what the texture shows: the live stream, or a replay canvas's "WxH" */
     #textureOf: unknown = null
     #canvas: HTMLCanvasElement | null = null
@@ -111,7 +125,7 @@ export class Camera3dLayer {
         this.#camera = context.video.acquire(topic)
         if (isDepthTopic(topic)) {
             this.#depth = new DepthMaterial()
-            this.#plane = new THREE.Mesh(new THREE.BufferGeometry(), this.#depth.material)
+            this.#plane = new Mesh(new BufferGeometry(), this.#depth.material)
             this.#stops.push(
                 this.#camera.depth.subscribe(() => {
                     const image = this.#camera.depth.get().image
@@ -124,12 +138,12 @@ export class Camera3dLayer {
                 }),
             )
         } else {
-            this.#picture = new THREE.MeshBasicMaterial({
-                side: THREE.DoubleSide,
+            this.#picture = new MeshBasicMaterial({
+                side: DoubleSide,
                 transparent: true,
                 toneMapped: false,
             })
-            this.#plane = new THREE.Mesh(new THREE.BufferGeometry(), this.#picture)
+            this.#plane = new Mesh(new BufferGeometry(), this.#picture)
             this.#stops.push(this.#camera.video.subscribe(() => this.#onVideo()))
             this.#onVideo()
         }
@@ -155,8 +169,8 @@ export class Camera3dLayer {
                 this.#texture?.dispose()
                 const element: HTMLVideoElement = this.context.video.element(this.#camera)
                 this.#element = element
-                this.#texture = new THREE.VideoTexture(element)
-                this.#texture.colorSpace = THREE.SRGBColorSpace
+                this.#texture = new VideoTexture(element)
+                this.#texture.colorSpace = SRGBColorSpace
                 picture.map = this.#texture
                 picture.needsUpdate = true
                 const onVideoFrame = () => {
@@ -185,8 +199,8 @@ export class Camera3dLayer {
                 // a new size needs a new GPU texture
                 this.#textureOf = shape
                 this.#texture?.dispose()
-                this.#texture = new THREE.CanvasTexture(canvas)
-                this.#texture.colorSpace = THREE.SRGBColorSpace
+                this.#texture = new CanvasTexture(canvas)
+                this.#texture.colorSpace = SRGBColorSpace
                 picture.map = this.#texture
                 picture.needsUpdate = true
             }
@@ -289,7 +303,7 @@ export class Camera3dLayer {
         this.#lastShape = shape
         const d = settings.distance
         const corner = (u: number, v: number) =>
-            new THREE.Vector3(((u - intrinsics.cx) / intrinsics.fx) * d, ((v - intrinsics.cy) / intrinsics.fy) * d, d)
+            new Vector3(((u - intrinsics.cx) / intrinsics.fx) * d, ((v - intrinsics.cy) / intrinsics.fy) * d, d)
         const corners = [
             corner(0, 0),
             corner(intrinsics.width, 0),
@@ -297,15 +311,15 @@ export class Camera3dLayer {
             corner(0, intrinsics.height),
         ]
         const [topLeft, topRight, bottomRight, bottomLeft] = corners
-        const geometry = new THREE.BufferGeometry()
+        const geometry = new BufferGeometry()
         geometry.setAttribute(
             "position",
-            new THREE.Float32BufferAttribute(
+            new Float32BufferAttribute(
                 corners.flatMap((point) => point.toArray()),
                 3,
             ),
         )
-        geometry.setAttribute("uv", new THREE.Float32BufferAttribute([0, 1, 1, 1, 1, 0, 0, 0], 2))
+        geometry.setAttribute("uv", new Float32BufferAttribute([0, 1, 1, 1, 1, 0, 0, 0], 2))
         geometry.setIndex([0, 1, 2, 0, 2, 3])
         this.#plane.geometry.dispose()
         this.#plane.geometry = geometry
@@ -334,7 +348,7 @@ export class Camera3dLayer {
         // an image's frame_id is optical by ROS convention, so auto means optical unless the frame says it's a body frame
         const optical = settings.convention === "optical" ||
             (settings.convention === "auto" && !/(^|_)body(_|$)/i.test(this.#frame ?? ""))
-        this.#content.matrix.copy(optical ? new THREE.Matrix4() : OPTICAL_TO_BODY)
+        this.#content.matrix.copy(optical ? new Matrix4() : OPTICAL_TO_BODY)
         this.#content.matrixWorldNeedsUpdate = true
         this.context.setStatus({
             info: `${intrinsics.width}×${intrinsics.height}${this.#intrinsics ? "" : " (no CameraInfo: 70° guess)"} · ${

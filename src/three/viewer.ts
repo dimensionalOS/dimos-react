@@ -2,7 +2,40 @@
 // the fixed frame, orbit/pan/zoom controls (mouse: left orbit, right / shift-left pan, wheel zoom; touch: one finger
 // orbit, two fingers pan + pinch zoom), a smoothed follow camera, a 2D label overlay, and a render loop that only
 // draws when something changed. It keeps fps / frame time / latency numbers in `stats`.
-import * as THREE from "three"
+import {
+    ACESFilmicToneMapping,
+    AgXToneMapping,
+    AmbientLight,
+    Box3,
+    Color,
+    DirectionalLight,
+    Euler,
+    Fog,
+    GridHelper,
+    HalfFloatType,
+    HemisphereLight,
+    LinearToneMapping,
+    MathUtils,
+    Matrix4,
+    NeutralToneMapping,
+    NoToneMapping,
+    PCFSoftShadowMap,
+    PerspectiveCamera,
+    Plane,
+    PMREMGenerator,
+    PointLight,
+    Quaternion,
+    Raycaster,
+    RectAreaLight,
+    Scene,
+    ShaderChunk,
+    SpotLight,
+    Vector2,
+    Vector3,
+    WebGLRenderer,
+    WebGLRenderTarget,
+} from "three"
+import type { BufferGeometry, Light, Mesh, Object3D, Points, ShaderMaterial, Spherical, Texture } from "three"
 import { ON_TOP_CHANNEL, OnTopPass } from "./on_top.ts"
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js"
 import { CSS2DRenderer } from "three/examples/jsm/renderers/CSS2DRenderer.js"
@@ -66,9 +99,9 @@ function loadAreaLights(): Promise<void> {
 
 /** Hill's LTC Fresnel with the material's F90, not three's fixed 1, so an ior-1 surface does not mirror area lights. */
 function rectAreaFresnelWithF90(): void {
-    const chunk = THREE.ShaderChunk.lights_physical_pars_fragment
+    const chunk = ShaderChunk.lights_physical_pars_fragment
     const fixed = "( material.specularColor * t2.x + ( vec3( material.specularF90 ) - material.specularColor ) * t2.y )"
-    THREE.ShaderChunk.lights_physical_pars_fragment = chunk.replace(
+    ShaderChunk.lights_physical_pars_fragment = chunk.replace(
         "( material.specularColor * t2.x + ( vec3( 1.0 ) - material.specularColor ) * t2.y )",
         fixed,
     )
@@ -89,7 +122,7 @@ export interface FrameInfo {
     now: number
     dataNow: number
     fixedFrame: string
-    camera: THREE.PerspectiveCamera
+    camera: PerspectiveCamera
 }
 
 export interface ViewerOptions {
@@ -105,33 +138,33 @@ export interface ViewerOptions {
 }
 
 export interface PickResult {
-    point: THREE.Vector3
+    point: Vector3
     on: "points" | "mesh" | "ground"
-    object?: THREE.Object3D
+    object?: Object3D
 }
 
 /** OrbitControls' private damping state, cleared when the camera is placed directly. */
 interface OrbitControlsInternals {
-    _sphericalDelta?: THREE.Spherical
-    _panOffset?: THREE.Vector3
+    _sphericalDelta?: Spherical
+    _panOffset?: Vector3
     _scale?: number
 }
 
-const isPoints = (object: THREE.Object3D): object is THREE.Points => !!(object as Partial<THREE.Points>).isPoints
-const isMesh = (object: THREE.Object3D): object is THREE.Mesh => !!(object as Partial<THREE.Mesh>).isMesh
-const isLineSegments2 = (object: THREE.Object3D): boolean => !!(object as Partial<LineSegments2>).isLineSegments2
+const isPoints = (object: Object3D): object is Points => !!(object as Partial<Points>).isPoints
+const isMesh = (object: Object3D): object is Mesh => !!(object as Partial<Mesh>).isMesh
+const isLineSegments2 = (object: Object3D): boolean => !!(object as Partial<LineSegments2>).isLineSegments2
 
 /**
  * `direction` as a unit vector no further than `maxPolar` from +z (the orbit's limit): one below it keeps its heading
  * and sits on the limit (straight down: from the front, -y). Null for a zero or non-finite direction.
  */
-export function limitPolar(direction: THREE.Vector3, maxPolar: number): THREE.Vector3 | null {
+export function limitPolar(direction: Vector3, maxPolar: number): Vector3 | null {
     const to = direction.clone().normalize()
     if (!Number.isFinite(to.x) || to.lengthSq() === 0) {
         return null
     }
-    if (Math.acos(THREE.MathUtils.clamp(to.z, -1, 1)) > maxPolar) {
-        const flat = new THREE.Vector2(to.x, to.y)
+    if (Math.acos(MathUtils.clamp(to.z, -1, 1)) > maxPolar) {
+        const flat = new Vector2(to.x, to.y)
         if (flat.lengthSq() < 1e-12) {
             flat.set(0, -1)
         }
@@ -146,24 +179,24 @@ const pixelRatio = () => Math.min(2, globalThis.devicePixelRatio || 1)
 
 export class Viewer {
     /** null when the browser couldn't start WebGL: the scene still updates but nothing draws (`webglError` says why) */
-    renderer: THREE.WebGLRenderer | null
+    renderer: WebGLRenderer | null
     webglError: string | null
     /** what the view draws into and takes pointer input on: the renderer's canvas, or a blank one without WebGL */
     canvas: HTMLCanvasElement
     labels: CSS2DRenderer
-    scene = new THREE.Scene()
-    camera = new THREE.PerspectiveCamera(60, 1, 0.05, 10000)
+    scene = new Scene()
+    camera = new PerspectiveCamera(60, 1, 0.05, 10000)
     /** the lighting used when nothing in the scene says what its own is */
-    #defaultLights: THREE.Light[] = []
+    #defaultLights: Light[] = []
     /** the lighting a loaded scene asked for, which stands in for the defaults while it is there */
-    #sceneLights: THREE.Light[] = []
+    #sceneLights: Light[] = []
     #look: DescriptionLook | null = null
     #composer: EffectComposer | null = null
     #gtao: AmbientOcclusionPass | null = null
     #occlusion = 0
     #occlusionRadius = 0.5
-    #environment: THREE.Texture | null = null
-    #environmentFrom: THREE.Texture | null = null
+    #environment: Texture | null = null
+    #environmentFrom: Texture | null = null
     #output: OutputPass | null = null
     /** Blender's AgX, once its LUT is decoded; three's own AgX stands in until then */
     #agx: AgxPass | null = null
@@ -171,21 +204,21 @@ export class Viewer {
     /** setSceneLights' calls so far: one waiting on the area-light tables places its lights only if no later call came */
     #lightsCall = 0
     /** every light casting a shadow right now: their boxes are re-aimed as the drawn scene grows */
-    #shadowCasters: THREE.DirectionalLight[] = []
+    #shadowCasters: DirectionalLight[] = []
     /** the scene's point and spot lights that shadow: their depth range follows the drawn scene too */
-    #localCasters: { light: THREE.PointLight | THREE.SpotLight; radius: number }[] = []
+    #localCasters: { light: PointLight | SpotLight; radius: number }[] = []
     /** lamp shadow maps are drawn again one a frame (the next, how many lag the last change, whether this frame only catches up) */
     #nextCaster = 0
     #staleCasters = 0
     #shadowsCatchingUp = false
     /** the dome a scene's lights name: its turn and how bright its picture is, for the environment it lights by */
-    #dome: { rotation: THREE.Euler; intensity: number } | null = null
+    #dome: { rotation: Euler; intensity: number } | null = null
     /** the camera's own lens, kept while the view looks through a scene's camera */
     #ownLens: { fov: number; near: number; far: number } | null = null
     /** the bounds the casters were last aimed at, to tell a scene that grew from one that only moved */
-    #shadowBounds: THREE.Box3 | null = null
+    #shadowBounds: Box3 | null = null
     #shadowFittedAt = 0
-    #sky: THREE.Texture | null = null
+    #sky: Texture | null = null
     /** whether the sky is ours to dispose (a uniform one we made) or the caller's (a dome's picture) */
     #ownSky = false
     controls: OrbitControls
@@ -201,10 +234,10 @@ export class Viewer {
     /** world units → pixels at 1 m depth; point shaders size by it */
     pixelsPerMeter = { value: 1 }
     /** view size in CSS pixels; thick-line materials share it */
-    resolution = new THREE.Vector2(1, 1)
+    resolution = new Vector2(1, 1)
     fixedFrame = "world"
     /** where the camera follows (a point in the fixed frame); the React layer sets it each frame from followFrame */
-    followTarget: THREE.Vector3 | null = null
+    followTarget: Vector3 | null = null
     /** a hidden view (display: none, a collapsed pane) draws nothing; what changed meanwhile is drawn once unpaused */
     paused = false
     /** following stopped because the user panned away; `resumeFollow()` ends it */
@@ -218,7 +251,7 @@ export class Viewer {
     #host: HTMLElement
     #dirty = true
     #listeners: Set<(frame: FrameInfo) => void> = new Set()
-    #grid: THREE.GridHelper | null = null
+    #grid: GridHelper | null = null
     #gridVisible = true
     #gridSize = 60
     #gridDivisions = 60
@@ -231,13 +264,13 @@ export class Viewer {
     #lastDeclutter = 0
     #clock: () => number
     #follow = new SmoothFollow()
-    #lastFollow = new THREE.Vector3()
+    #lastFollow = new Vector3()
     #following = false
-    #followDelta = new THREE.Vector3()
+    #followDelta = new Vector3()
     #catchingUp = false
     #panGate = new PanGate()
-    #beforeControls = new THREE.Vector3()
-    #pan = new THREE.Vector3()
+    #beforeControls = new Vector3()
+    #pan = new Vector3()
     #reducedMotion = globalThis.matchMedia?.("(prefers-reduced-motion: reduce)") ?? null
     #lastFrame = 0
     #frameRequest = 0
@@ -247,7 +280,7 @@ export class Viewer {
     #onTop = new OnTopPass()
     #slowSeconds = 0
     /** a viewFrom() orbit in progress: unit directions (target → camera), start time, length */
-    #glide: { from: THREE.Vector3; turn: THREE.Quaternion; start: number; ms: number; distance: number } | null = null
+    #glide: { from: Vector3; turn: Quaternion; start: number; ms: number; distance: number } | null = null
 
     /**
      * @param host the element the canvas fills (give it a size; it is watched for resizes)
@@ -279,19 +312,19 @@ export class Viewer {
         this.camera.far = far
         this.camera.fov = fov
         this.camera.updateProjectionMatrix()
-        let renderer: THREE.WebGLRenderer | null = null
+        let renderer: WebGLRenderer | null = null
         try {
-            renderer = new THREE.WebGLRenderer({ antialias, alpha: true, powerPreference: "high-performance" })
+            renderer = new WebGLRenderer({ antialias, alpha: true, powerPreference: "high-performance" })
             renderer.setPixelRatio(pixelRatio())
             renderer.setClearColor(0x000000, 0)
             // Lights are given in the intensities a room really has, which blow out without one. Filmic rolls the
             // highlights off instead of clipping them to white. A scene that would rather keep its colour than its
             // brightness says so through setSceneLook.
-            renderer.toneMapping = THREE.ACESFilmicToneMapping
+            renderer.toneMapping = ACESFilmicToneMapping
             renderer.toneMappingExposure = DEFAULT_EXPOSURE
             // A shape only reads as a shape if something is darker than the rest of it.
             renderer.shadowMap.enabled = true
-            renderer.shadowMap.type = THREE.PCFSoftShadowMap
+            renderer.shadowMap.type = PCFSoftShadowMap
         } catch (error) {
             console.warn("3D view: WebGL unavailable", error)
         }
@@ -323,15 +356,15 @@ export class Viewer {
         // light bouncing off the walls; what shows a shape is a key light strong enough to leave the far side of
         // it dark, with shadows underneath. The fill opposite the key keeps that far side readable rather than
         // black.
-        const sky = new THREE.HemisphereLight(0xdde8ff, 0x202830, 0.5)
+        const sky = new HemisphereLight(0xdde8ff, 0x202830, 0.5)
         // A hemisphere light takes its axis from its position, which three defaults to (0,1,0). This
         // viewer is Z-up, so left alone the sky half lights whatever faces +Y -- a sideways direction
         // here -- and every floor and desk top gets the dim mix halfway between sky and ground. That
         // is why an upward face could come out near black while the side of the same object was lit.
         sky.position.set(0, 0, 1)
-        const sun = new THREE.DirectionalLight(0xfff4e6, 2.4)
-        castsShadow(sun, new THREE.Vector3(-5, -3, -10))
-        const fill = new THREE.DirectionalLight(0xdfe8ff, 0.6)
+        const sun = new DirectionalLight(0xfff4e6, 2.4)
+        castsShadow(sun, new Vector3(-5, -3, -10))
+        const fill = new DirectionalLight(0xdfe8ff, 0.6)
         fill.position.set(-6, -4, 3)
         for (const light of [sky, sun, fill]) {
             // lights only reach the passes whose channel they're on
@@ -351,9 +384,9 @@ export class Viewer {
         this.#frameRequest = requestAnimationFrame(this.#loop)
     }
 
-    #makeGrid(dark: boolean): THREE.GridHelper {
+    #makeGrid(dark: boolean): GridHelper {
         const colors = themeColors()
-        const grid = new THREE.GridHelper(
+        const grid = new GridHelper(
             this.#gridSize,
             this.#gridDivisions,
             cssColor(colors.sceneGridMajor || colors.border, "gray"),
@@ -388,14 +421,14 @@ export class Viewer {
         renderer.toneMapping = curve === "agx"
             // Blender's own default view transform, so a room graded to look right in Blender keeps
             // looking right here. It holds saturation into the highlights where filmic bleaches them.
-            ? THREE.AgXToneMapping
+            ? AgXToneMapping
             : curve === "neutral"
-            ? THREE.NeutralToneMapping
+            ? NeutralToneMapping
             : curve === "linear"
-            ? THREE.LinearToneMapping
+            ? LinearToneMapping
             : curve === "none"
-            ? THREE.NoToneMapping
-            : THREE.ACESFilmicToneMapping
+            ? NoToneMapping
+            : ACESFilmicToneMapping
         // USD's camera exposure is 0 stops unless the stage says otherwise; the viewer's own guess is for its own lights
         renderer.toneMappingExposure = look ? (look.exposure ?? 1) : DEFAULT_EXPOSURE
         if (curve === "agx") {
@@ -446,7 +479,7 @@ export class Viewer {
     /** Light the scene as a description says (light_units.ts): a dome is the sky and environment, a shadowed or cone-shaped rect/disk a spot (three's area lights can do neither). Resolves once they are placed: the first scene with an area light waits for three's area-light tables. */
     setSceneLights(
         lights: readonly DescriptionLight[] | null | undefined,
-        textures?: ReadonlyMap<string, THREE.Texture>,
+        textures?: ReadonlyMap<string, Texture>,
     ): Promise<void> {
         const call = ++this.#lightsCall
         if (!areaLightsReady && (lights ?? []).some(isAreaLight)) {
@@ -467,18 +500,18 @@ export class Viewer {
 
     #placeSceneLights(
         lights: readonly DescriptionLight[] | null | undefined,
-        textures?: ReadonlyMap<string, THREE.Texture>,
+        textures?: ReadonlyMap<string, Texture>,
     ): void {
         for (const light of this.#sceneLights) {
             light.removeFromParent()
-            if (light instanceof THREE.SpotLight || light instanceof THREE.DirectionalLight) {
+            if (light instanceof SpotLight || light instanceof DirectionalLight) {
                 light.target.removeFromParent()
             }
             light.dispose()
         }
         this.#sceneLights = []
         this.#localCasters = []
-        this.#shadowCasters = this.#defaultLights.filter((light) => light.castShadow) as THREE.DirectionalLight[]
+        this.#shadowCasters = this.#defaultLights.filter((light) => light.castShadow) as DirectionalLight[]
         const wanted = lights ?? []
         const dome = wanted.find((light) => light.type === "dome")
         if (!dome) {
@@ -488,20 +521,20 @@ export class Viewer {
         for (const light of this.#defaultLights) light.visible = wanted.length === 0
         const shadowed = this.#shadowedLights(wanted)
         for (const light of wanted) {
-            const colour = new THREE.Color(...lightColor(light))
+            const colour = new Color(...lightColor(light))
             const shadow = shadowed.has(light)
-            let made: THREE.Light | null = null
+            let made: Light | null = null
             if (light.type === "distant") {
-                made = new THREE.DirectionalLight(colour, sunIrradiance(light))
+                made = new DirectionalLight(colour, sunIrradiance(light))
             } else if (light.type === "dome") {
                 if (light !== dome) continue
                 // the dome's own radiance (or picture) behind the room, its equirectangular top overhead in this Z-up world, then turned as its prim is
                 const picture = light.texture ? textures?.get(light.texture) : undefined
-                const rotation = new THREE.Euler().setFromRotationMatrix(
-                    new THREE.Matrix4().makeRotationFromQuaternion(
-                        new THREE.Quaternion(...(light.quat ?? [0, 0, 0, 1])),
+                const rotation = new Euler().setFromRotationMatrix(
+                    new Matrix4().makeRotationFromQuaternion(
+                        new Quaternion(...(light.quat ?? [0, 0, 0, 1])),
                     )
-                        .multiply(new THREE.Matrix4().makeRotationX(SKY_ROTATION_X)),
+                        .multiply(new Matrix4().makeRotationX(SKY_ROTATION_X)),
                 )
                 this.#setSky(
                     picture ?? skyTexture(colour.clone().multiplyScalar(domeRadiance(light))),
@@ -514,10 +547,10 @@ export class Viewer {
                 this.#dome = { rotation, intensity: picture ? domeRadiance(light) : 1 }
                 continue
             } else if (light.type === "ambient") {
-                made = new THREE.AmbientLight(colour, domeIrradiance(light))
+                made = new AmbientLight(colour, domeIrradiance(light))
             } else if (isAreaLight(light)) {
                 const [width, height] = areaSize(light)
-                const area = new THREE.RectAreaLight(colour, areaRadiance(light), width, height)
+                const area = new RectAreaLight(colour, areaRadiance(light), width, height)
                 area.quaternion.set(...(light.quat ?? [0, 0, 0, 1]))
                 made = area
             } else {
@@ -530,7 +563,7 @@ export class Viewer {
                 if (light.cone || faces) {
                     // a face lights the hemisphere in front of it; a cone narrows that (three's widest is a hemisphere)
                     const angle = light.cone ? Math.min(Math.PI / 2, (light.cone.angle * Math.PI) / 180) : Math.PI / 2
-                    const spot = new THREE.SpotLight(
+                    const spot = new SpotLight(
                         colour,
                         intensity,
                         0,
@@ -548,20 +581,20 @@ export class Viewer {
                     this.scene.add(spot.target)
                     made = spot
                 } else {
-                    made = new THREE.PointLight(colour, intensity, 0, 2)
+                    made = new PointLight(colour, intensity, 0, 2)
                 }
             }
-            if (made instanceof THREE.DirectionalLight) {
+            if (made instanceof DirectionalLight) {
                 // A distant light has no position, only a direction: aimShadow stands it off from the scene.
                 made.position.set(...(light.direction.map((value) => -value * 50) as [number, number, number]))
                 if (shadow) {
-                    castsShadow(made, new THREE.Vector3(...light.direction))
+                    castsShadow(made, new Vector3(...light.direction))
                     this.scene.add(made.target)
                     this.#shadowCasters.push(made)
                 }
             } else if (made) {
                 made.position.set(...light.xyz)
-                if (shadow && (made instanceof THREE.PointLight || made instanceof THREE.SpotLight)) {
+                if (shadow && (made instanceof PointLight || made instanceof SpotLight)) {
                     made.castShadow = true
                     // drawn again one lamp a frame (#render), not all of them every frame: each is the whole scene over
                     made.shadow.autoUpdate = false
@@ -583,11 +616,9 @@ export class Viewer {
     }
 
     /** a spot's shadow map costs the sun's; a point light's six faces share that total */
-    #localShadowTexels(light: THREE.PointLight | THREE.SpotLight): number {
-        const sun = this.#defaultLights.find((each) => each.castShadow) as THREE.DirectionalLight
-        return light instanceof THREE.PointLight
-            ? Math.round(sun.shadow.mapSize.x / Math.sqrt(8))
-            : sun.shadow.mapSize.x
+    #localShadowTexels(light: PointLight | SpotLight): number {
+        const sun = this.#defaultLights.find((each) => each.castShadow) as DirectionalLight
+        return light instanceof PointLight ? Math.round(sun.shadow.mapSize.x / Math.sqrt(8)) : sun.shadow.mapSize.x
     }
 
     /** the lights that shadow: all that ask, while texture units last, brightest first */
@@ -627,14 +658,14 @@ export class Viewer {
             return
         }
         this.#ownLens ??= { fov: this.camera.fov, near: this.camera.near, far: this.camera.far }
-        this.camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(camera.verticalAperture / (2 * camera.focalLength)))
+        this.camera.fov = MathUtils.radToDeg(2 * Math.atan(camera.verticalAperture / (2 * camera.focalLength)))
         this.camera.near = Math.max(1e-4, camera.clippingRange[0])
         this.camera.far = Math.max(this.camera.near * 2, camera.clippingRange[1])
         this.camera.updateProjectionMatrix()
         // a USD camera looks down its -z with +y up, as three's does; orbiting then pivots about a point ahead of it
-        const turn = new THREE.Quaternion(...camera.quat)
-        const position = new THREE.Vector3(...camera.xyz)
-        const ahead = new THREE.Vector3(0, 0, -1).applyQuaternion(turn)
+        const turn = new Quaternion(...camera.quat)
+        const position = new Vector3(...camera.xyz)
+        const ahead = new Vector3(0, 0, -1).applyQuaternion(turn)
         this.#place(position.clone().add(ahead), position)
     }
 
@@ -649,14 +680,14 @@ export class Viewer {
         if (!this.#shadowCasters.length && !this.#localCasters.length) {
             return
         }
-        const box = new THREE.Box3()
-        const own = new THREE.Box3()
+        const box = new Box3()
+        const own = new Box3()
         this.scene.updateMatrixWorld()
         this.scene.traverseVisible((object) => {
             if (!isMesh(object) || isLineSegments2(object) || object.userData.noPick) {
                 return
             }
-            const geometry = object.geometry as THREE.BufferGeometry | undefined
+            const geometry = object.geometry as BufferGeometry | undefined
             if (!geometry) {
                 return
             }
@@ -671,8 +702,8 @@ export class Viewer {
             // Nothing drawn yet, or a view that is only point clouds: the caster still needs somewhere to
             // stand, or it sits at the origin aimed at the origin and lights nothing at all.
             box.setFromCenterAndSize(
-                new THREE.Vector3(),
-                new THREE.Vector3(1, 1, 1).multiplyScalar(2 * SHADOW_MIN_EXTENT_METRES),
+                new Vector3(),
+                new Vector3(1, 1, 1).multiplyScalar(2 * SHADOW_MIN_EXTENT_METRES),
             )
         }
         if (this.#shadowBounds?.containsBox(box)) {
@@ -682,8 +713,8 @@ export class Viewer {
         for (const light of this.#shadowCasters) {
             aimShadow(light, box)
         }
-        const reach = box.getSize(new THREE.Vector3()).length()
-        const centre = box.getCenter(new THREE.Vector3())
+        const reach = box.getSize(new Vector3()).length()
+        const centre = box.getCenter(new Vector3())
         for (const { light, radius } of this.#localCasters) {
             const camera = light.shadow.camera
             camera.near = 0.05
@@ -703,7 +734,7 @@ export class Viewer {
     }
 
     /** The sky a scene's dome light stands for, behind everything and taking no depth. `own`: made here, so ours to dispose. */
-    #setSky(texture: THREE.Texture, own: boolean, rotation: THREE.Euler) {
+    #setSky(texture: Texture, own: boolean, rotation: Euler) {
         if (this.#ownSky) {
             this.#sky?.dispose()
         }
@@ -716,7 +747,7 @@ export class Viewer {
     }
 
     /** The sky, pre-filtered into something a PBR material can be lit by. Cached per sky texture. */
-    #environmentOf(sky: THREE.Texture): THREE.Texture | null {
+    #environmentOf(sky: Texture): Texture | null {
         if (this.#environmentFrom === sky && this.#environment) {
             return this.#environment
         }
@@ -726,7 +757,7 @@ export class Viewer {
         if (!this.renderer) {
             return null
         }
-        const pmrem = new THREE.PMREMGenerator(this.renderer)
+        const pmrem = new PMREMGenerator(this.renderer)
         try {
             this.#environment = pmrem.fromEquirectangular(sky).texture
             this.#environmentFrom = sky
@@ -765,7 +796,7 @@ export class Viewer {
         this.#grid = this.#makeGrid(dark)
         this.scene.add(this.#grid)
         const background = cssColor(themeColors().sceneBg || themeColors().bg, "black")
-        this.scene.fog = dark ? null : new THREE.Fog(background, 40, 110)
+        this.scene.fog = dark ? null : new Fog(background, 40, 110)
         splatBackground.copy(background)
         this.requestRender()
     }
@@ -830,7 +861,7 @@ export class Viewer {
      * after the depth buffer is cleared, so clouds and voxels never hide it (it still depth-tests against itself and
      * other on-top objects). Off (the default for every object): drawn in the scene, hidden by whatever is in front.
      */
-    setOnTop(object: THREE.Object3D, on: boolean) {
+    setOnTop(object: Object3D, on: boolean) {
         this.#onTop.set(object, on)
         this.requestRender()
     }
@@ -911,7 +942,7 @@ export class Viewer {
      * The composer, built on first use and kept. Null if it could not be built -- a renderer that
      * cannot give us the targets is a reason to draw the scene plainly, not a reason to draw nothing.
      */
-    #composerFor(renderer: THREE.WebGLRenderer): EffectComposer | null {
+    #composerFor(renderer: WebGLRenderer): EffectComposer | null {
         if (this.#composer) {
             return this.#composer
         }
@@ -920,8 +951,8 @@ export class Viewer {
             const height = Math.max(1, this.#host.clientHeight)
             const ratio = renderer.getPixelRatio()
             // linear and half float, so the tone curve at the end sees light above 1; multisampled like the canvas
-            const target = new THREE.WebGLRenderTarget(width * ratio, height * ratio, {
-                type: THREE.HalfFloatType,
+            const target = new WebGLRenderTarget(width * ratio, height * ratio, {
+                type: HalfFloatType,
                 // the canvas's own multisampling, so a frame through the composer is antialiased the same
                 samples: renderer.getContext().getParameter(renderer.getContext().SAMPLES) as number,
             })
@@ -1004,23 +1035,23 @@ export class Viewer {
      */
     pick(clientX: number, clientY: number): PickResult | null {
         const rect = this.canvas.getBoundingClientRect()
-        const ndc = new THREE.Vector2(
+        const ndc = new Vector2(
             ((clientX - rect.left) / rect.width) * 2 - 1,
             -((clientY - rect.top) / rect.height) * 2 + 1,
         )
-        const raycaster = new THREE.Raycaster()
+        const raycaster = new Raycaster()
         // on-top objects are pickable too
         raycaster.layers.enable(ON_TOP_CHANNEL)
         raycaster.setFromCamera(ndc, this.camera)
         const { origin, direction } = raycaster.ray
         const PICK_PX = 6
-        const slope = (PICK_PX * Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2) * 2) / Math.max(1, rect.height)
+        const slope = (PICK_PX * Math.tan(MathUtils.degToRad(this.camera.fov) / 2) * 2) / Math.max(1, rect.height)
         // assigned inside visit(), so declared wide (not narrowed to null)
         let best = null as (PickResult & { distance: number }) | null
-        const meshes: THREE.Mesh[] = []
-        const point = new THREE.Vector3()
-        const offset = new THREE.Vector3()
-        const visit = (object: THREE.Object3D) => {
+        const meshes: Mesh[] = []
+        const point = new Vector3()
+        const offset = new Vector3()
+        const visit = (object: Object3D) => {
             if (!object.visible || object.userData.noPick) {
                 return
             }
@@ -1060,12 +1091,12 @@ export class Viewer {
         if (best) {
             return { point: best.point, on: best.on, object: best.object }
         }
-        const ground = raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 0, 1), 0), new THREE.Vector3())
+        const ground = raycaster.ray.intersectPlane(new Plane(new Vector3(0, 0, 1), 0), new Vector3())
         return ground ? { point: ground, on: "ground" } : null
     }
 
     /** Looks at `target` from the current direction, `distance` away (from straight above: the default 3/4 view). */
-    frame(target: THREE.Vector3, distance: number) {
+    frame(target: Vector3, distance: number) {
         const direction = this.camera.position.clone().sub(this.controls.target).normalize()
         if (!Number.isFinite(direction.x) || direction.lengthSq() === 0 || direction.z > 0.97) {
             direction.set(-1, -1, 0.9).normalize()
@@ -1079,8 +1110,8 @@ export class Viewer {
         if (!box) {
             return false
         }
-        const size = box.getSize(new THREE.Vector3()).length()
-        this.frame(box.getCenter(new THREE.Vector3()), Math.max(2, size * 0.9))
+        const size = box.getSize(new Vector3()).length()
+        this.frame(box.getCenter(new Vector3()), Math.max(2, size * 0.9))
         return true
     }
 
@@ -1088,36 +1119,36 @@ export class Viewer {
      * Straight down on the area around `center` (the drawn data within 15 m of it, 12-30 m across), or without one on
      * everything drawn (or the origin).
      */
-    topDownAround(center?: THREE.Vector3 | null) {
+    topDownAround(center?: Vector3 | null) {
         const bounds = this.dataBounds()
         if (center) {
             let extent = 20
             if (bounds) {
                 const near = bounds
                     .clone()
-                    .intersect(new THREE.Box3().setFromCenterAndSize(center, new THREE.Vector3(30, 30, 1e6)))
+                    .intersect(new Box3().setFromCenterAndSize(center, new Vector3(30, 30, 1e6)))
                 if (!near.isEmpty()) {
-                    const size = near.getSize(new THREE.Vector3())
-                    extent = THREE.MathUtils.clamp(Math.max(size.x, size.y), 12, 30)
+                    const size = near.getSize(new Vector3())
+                    extent = MathUtils.clamp(Math.max(size.x, size.y), 12, 30)
                 }
             }
             this.topDown(center.clone(), extent)
         } else if (bounds) {
-            const size = bounds.getSize(new THREE.Vector3())
-            const middle = bounds.getCenter(new THREE.Vector3())
-            this.topDown(middle.setZ(bounds.min.z), THREE.MathUtils.clamp(Math.max(size.x, size.y), 6, 400))
+            const size = bounds.getSize(new Vector3())
+            const middle = bounds.getCenter(new Vector3())
+            this.topDown(middle.setZ(bounds.min.z), MathUtils.clamp(Math.max(size.x, size.y), 6, 400))
         } else {
-            this.topDown(new THREE.Vector3(), 20)
+            this.topDown(new Vector3(), 20)
         }
     }
 
     /** Straight down onto `target` from high enough that `extent` meters fit the shorter side of the view. */
-    topDown(target: THREE.Vector3, extent: number) {
-        const halfFov = THREE.MathUtils.degToRad(this.camera.fov) / 2
+    topDown(target: Vector3, extent: number) {
+        const halfFov = MathUtils.degToRad(this.camera.fov) / 2
         const fit = Math.min(1, this.camera.aspect)
         const height = (extent / 2 / Math.tan(halfFov) / fit) * 1.1
         // a hair south of overhead, so "up" on screen is +y
-        this.#place(target, new THREE.Vector3(target.x, target.y - height * 0.002, target.z + height))
+        this.#place(target, new Vector3(target.x, target.y - height * 0.002, target.z + height))
     }
 
     /**
@@ -1125,7 +1156,7 @@ export class Viewer {
      * distance: a view cube's Top / Front / corner views. Glides there (`ms`, default 450; instant with
      * `animate: false` or prefers-reduced-motion). Without freeOrbit, directions below the horizon stop at it.
      */
-    viewFrom(direction: THREE.Vector3, { animate = true, ms = 450 }: { animate?: boolean; ms?: number } = {}) {
+    viewFrom(direction: Vector3, { animate = true, ms = 450 }: { animate?: boolean; ms?: number } = {}) {
         const to = limitPolar(direction, this.controls.maxPolarAngle)
         if (!to) {
             return
@@ -1140,8 +1171,8 @@ export class Viewer {
         }
         // the shortest turn; straight through the other side turns about +z, so the view stays upright
         const turn = from.dot(to) < -0.9999
-            ? new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI)
-            : new THREE.Quaternion().setFromUnitVectors(from, to)
+            ? new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), Math.PI)
+            : new Quaternion().setFromUnitVectors(from, to)
         this.#glide = { from, turn, start: performance.now(), ms, distance }
         this.requestRender()
     }
@@ -1152,11 +1183,11 @@ export class Viewer {
         if (!glide) {
             return
         }
-        const t = THREE.MathUtils.clamp((now - glide.start) / glide.ms, 0, 1)
+        const t = MathUtils.clamp((now - glide.start) / glide.ms, 0, 1)
         const eased = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2
         const direction = glide.from
             .clone()
-            .applyQuaternion(new THREE.Quaternion().slerp(glide.turn, eased))
+            .applyQuaternion(new Quaternion().slerp(glide.turn, eased))
             .normalize()
         // aim only (unlike #place, following carries on undisturbed); the loop's controls.update() follows
         this.#clearDamping()
@@ -1179,7 +1210,7 @@ export class Viewer {
     }
 
     /** Puts the camera at `position` looking at `target` now (no leftover damping, no follow glide). */
-    #place(target: THREE.Vector3, position: THREE.Vector3) {
+    #place(target: Vector3, position: Vector3) {
         this.#clearDamping()
         this.controls.target.copy(target)
         this.camera.position.copy(position)
@@ -1212,18 +1243,18 @@ export class Viewer {
      * Where the drawn data is (point clouds and meshes, not the grid or helpers): the 2nd-98th percentile box of a
      * sample of their points. Null when nothing is drawn.
      */
-    dataBounds(): THREE.Box3 | null {
+    dataBounds(): Box3 | null {
         const xs: number[] = [],
             ys: number[] = [],
             zs: number[] = []
-        const point = new THREE.Vector3()
+        const point = new Vector3()
         this.scene.updateMatrixWorld()
         this.scene.traverseVisible((object) => {
             const drawn = isPoints(object) || (isMesh(object) && !isLineSegments2(object))
             if (!drawn || object.userData.noPick) {
                 return
             }
-            const geometry = object.geometry as THREE.BufferGeometry | undefined
+            const geometry = object.geometry as BufferGeometry | undefined
             const position = geometry?.getAttribute("position")
             if (!geometry || !position) {
                 return
@@ -1251,7 +1282,7 @@ export class Viewer {
             ]
         }
         const [x, y, z] = [range(xs), range(ys), range(zs)]
-        return new THREE.Box3(new THREE.Vector3(x[0], y[0], z[0]), new THREE.Vector3(x[1], y[1], z[1]))
+        return new Box3(new Vector3(x[0], y[0], z[0]), new Vector3(x[1], y[1], z[1]))
     }
 
     /** devicePixelRatio changes when the window moves between displays or the page is zoomed. */
@@ -1285,7 +1316,7 @@ export class Viewer {
         this.camera.updateProjectionMatrix()
         this.resolution.set(width, height)
         this.pixelsPerMeter.value = (height * (this.renderer?.getPixelRatio() ?? 1)) /
-            (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2))
+            (2 * Math.tan(MathUtils.degToRad(this.camera.fov) / 2))
         this.requestRender()
     }
 
@@ -1408,7 +1439,7 @@ export class Viewer {
         let splats = false
         this.scene.traverseVisible((object) => {
             if (isPoints(object)) {
-                const material = object.material as Partial<THREE.ShaderMaterial>
+                const material = object.material as Partial<ShaderMaterial>
                 splats ||= "SPLAT" in (material.defines ?? {})
                 const geometry = object.geometry
                 points += Math.min(geometry.drawRange.count, geometry.getAttribute("position")?.count ?? 0)
