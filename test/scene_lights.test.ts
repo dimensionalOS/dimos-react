@@ -54,15 +54,20 @@ test("a dome is the sky and the environment the scene is lit by, turned with its
     assertAlmostEquals(up.z, 1, 1e-6)
 })
 
-test("a lamp that shadows, or that a cone narrows, is a spot; one that does neither keeps its area light", () => {
+test("a lamp that shadows, or that a cone narrows, is a spot; one that does neither keeps its area light", async () => {
     const viewer = new Viewer(document.createElement("div") as unknown as HTMLElement)
-    viewer.setSceneLights([
+    // three's area-light tables are fetched the first time: the lights are placed once they're in
+    await viewer.setSceneLights([
         light({ name: "plain" }),
         light({ name: "shadowed", shadow: true, width: 2, height: 0.5 }),
         light({ name: "cone", type: "point", radius: 0.1, cone: { angle: 30, softness: 0.25 } }),
         light({ name: "bulb", type: "point", radius: 0.2, shadow: true }),
     ])
     const [plain, shadowed, cone, bulb] = made(viewer)
+    // the tables are in three's uniforms, and the next area light is placed at once
+    assert((THREE.UniformsLib as Record<string, unknown>).LTC_FLOAT_1, "no area-light tables")
+    viewer.setSceneLights([light({ name: "again" })])
+    assert(made(viewer)[0] instanceof THREE.RectAreaLight)
     assert(plain instanceof THREE.RectAreaLight)
     assert(shadowed instanceof THREE.SpotLight)
     assertEquals(shadowed.castShadow, true)

@@ -27,7 +27,7 @@ import { cssColor } from "./robot_model.ts"
 import { FRAME_BUDGET_MS, splatFallback } from "./rendering.ts"
 import { aimShadow, castsShadow, SHADOW_MIN_EXTENT_METRES } from "./shadows.ts"
 import { SKY_ROTATION_X, skyTexture } from "./sky.ts"
-import { agxLut, AgxPass } from "./agx.ts"
+import type { AgxPass } from "./agx.ts"
 import {
     areaIntensity,
     areaRadiance,
@@ -39,11 +39,30 @@ import {
     pointIntensity,
     sunIrradiance,
 } from "./light_units.ts"
-import { RectAreaLightUniformsLib } from "three/examples/jsm/lights/RectAreaLightUniformsLib.js"
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js"
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js"
 import { AmbientOcclusionPass } from "./ao_pass.ts"
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js"
+
+/** a rect or disk lamp that neither shadows nor is cone-shaped: three's RectAreaLight (it can do neither) */
+function isAreaLight(light: DescriptionLight): boolean {
+    return (light.type === "rect" || light.type === "disk") && !light.shadow && !light.cone
+}
+
+/** three's area-light (LTC) tables, fetched the first time a scene has an area light: set once they're in place */
+let areaLightsReady = false
+let areaLightsLoading: Promise<void> | null = null
+
+function loadAreaLights(): Promise<void> {
+    areaLightsLoading ??= import("three/examples/jsm/lights/RectAreaLightUniformsLib.js").then(
+        ({ RectAreaLightUniformsLib }) => {
+            RectAreaLightUniformsLib.init()
+            rectAreaFresnelWithF90()
+            areaLightsReady = true
+        },
+    )
+    return areaLightsLoading
+}
 
 /** Hill's LTC Fresnel with the material's F90, not three's fixed 1, so an ior-1 surface does not mirror area lights. */
 function rectAreaFresnelWithF90(): void {
@@ -149,6 +168,8 @@ export class Viewer {
     /** Blender's AgX, once its LUT is decoded; three's own AgX stands in until then */
     #agx: AgxPass | null = null
     #agxLoading = false
+    /** setSceneLights' calls so far: one waiting on the area-light tables places its lights only if no later call came */
+    #lightsCall = 0
     /** every light casting a shadow right now: their boxes are re-aimed as the drawn scene grows */
     #shadowCasters: THREE.DirectionalLight[] = []
     /** the scene's point and spot lights that shadow: their depth range follows the drawn scene too */
@@ -422,8 +443,29 @@ export class Viewer {
         this.requestRender()
     }
 
-    /** Light the scene as a description says (light_units.ts): a dome is the sky and environment, a shadowed or cone-shaped rect/disk a spot (three's area lights can do neither). */
+    /** Light the scene as a description says (light_units.ts): a dome is the sky and environment, a shadowed or cone-shaped rect/disk a spot (three's area lights can do neither). Resolves once they are placed: the first scene with an area light waits for three's area-light tables. */
     setSceneLights(
+        lights: readonly DescriptionLight[] | null | undefined,
+        textures?: ReadonlyMap<string, THREE.Texture>,
+    ): Promise<void> {
+        const call = ++this.#lightsCall
+        if (!areaLightsReady && (lights ?? []).some(isAreaLight)) {
+            // three's area-light tables come first: the lights the scene had stay until then, so it is relit all at once
+            const place = () => {
+                if (call === this.#lightsCall && !this.#disposed) {
+                    this.#placeSceneLights(lights, textures)
+                }
+            }
+            return loadAreaLights().then(place, (error) => {
+                console.warn("3D view: three's area-light tables could not be loaded", error)
+                place()
+            })
+        }
+        this.#placeSceneLights(lights, textures)
+        return Promise.resolve()
+    }
+
+    #placeSceneLights(
         lights: readonly DescriptionLight[] | null | undefined,
         textures?: ReadonlyMap<string, THREE.Texture>,
     ): void {
@@ -444,10 +486,6 @@ export class Viewer {
             this.#dome = null
         }
         for (const light of this.#defaultLights) light.visible = wanted.length === 0
-        if (wanted.some((light) => (light.type === "rect" || light.type === "disk") && !light.shadow && !light.cone)) {
-            RectAreaLightUniformsLib.init()
-            rectAreaFresnelWithF90()
-        }
         const shadowed = this.#shadowedLights(wanted)
         for (const light of wanted) {
             const colour = new THREE.Color(...lightColor(light))
@@ -477,7 +515,7 @@ export class Viewer {
                 continue
             } else if (light.type === "ambient") {
                 made = new THREE.AmbientLight(colour, domeIrradiance(light))
-            } else if ((light.type === "rect" || light.type === "disk") && !light.shadow && !light.cone) {
+            } else if (isAreaLight(light)) {
                 const [width, height] = areaSize(light)
                 const area = new THREE.RectAreaLight(colour, areaRadiance(light), width, height)
                 area.quaternion.set(...(light.quat ?? [0, 0, 0, 1]))
@@ -850,13 +888,15 @@ export class Viewer {
         }
     }
 
-    /** Decode Blender's AgX LUT once and put its pass in the composer; three's AgX draws until it is ready. */
+    /** Fetch and decode Blender's AgX LUT once and put its pass in the composer; three's AgX draws until it is ready. */
     #loadAgx() {
         if (this.#agx || this.#agxLoading || !this.renderer) {
             return
         }
         this.#agxLoading = true
-        agxLut().then((lut) => {
+        // its LUT (a quarter megabyte) is its own chunk, fetched only when a scene asks for AgX
+        import("./agx.ts").then(async ({ agxLut, AgxPass }) => {
+            const lut = await agxLut()
             if (this.#disposed) {
                 return
             }
