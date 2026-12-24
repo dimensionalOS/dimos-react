@@ -23,7 +23,8 @@ export const ICONS = {
     upload: "M12 20V9m-5 5 5-5 5 5M5 4h14",
     trash: "M5 7h14M10 7V4h4v3m-7 0 1 13h8l1-13",
     copy: "M9 9h11v11H9zM5 15H4V4h11v1",
-    refresh: "M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7",
+    // a 315° arc around the center whose arrowhead points along the circle where it ends (the old head was a corner bracket off the arc)
+    refresh: "M17.66 7.58A8 8 0 1 1 12 5.24M9.53 2.76L12 5.24L9.53 7.71",
     "chevron-down": "m6 9 6 6 6-6",
     "chevron-up": "m6 15 6-6 6 6",
     "chevron-left": "m15 6-6 6 6 6",
